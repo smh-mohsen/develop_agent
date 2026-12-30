@@ -4,11 +4,19 @@ import json
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from mycode import __version__, agent, webui
+from mycode import __version__, agent, llm, webstore, webui
+
+
+@pytest.fixture(autouse=True)
+def _restore_llm_settings():
+    saved = (llm.API_KEY, llm.BASE_URL, llm.MODEL)
+    yield
+    llm.configure(api_key=saved[0], base_url=saved[1], model=saved[2])
 
 
 # --------------------------------------------------------------------------
@@ -100,6 +108,8 @@ def _wait_for(predicate, timeout=5, message="condition"):
 @contextmanager
 def _running_server(tmp_path, monkeypatch, **kwargs):
     monkeypatch.chdir(tmp_path)
+    # Keep settings/chats out of the real ~/.mycode during tests.
+    monkeypatch.setenv("MYCODE_STATE_DIR", str(tmp_path / ".mycode-state"))
     server, session = webui.create_server(str(tmp_path), host="127.0.0.1",
                                           port=0, **kwargs)
     thread = threading.Thread(target=server.serve_forever,
@@ -601,6 +611,16 @@ def test_http_chat_busy_permission_compact_reset_and_origin(tmp_path, monkeypatc
             assert status == 409
             status, _, body = _request(server, "POST", "/api/reset", {})
             assert status == 409
+            active_chat = session.snapshot()["active_chat_id"]
+            for path, payload in (
+                ("/api/chats/new", {}),
+                ("/api/chats/select", {"id": active_chat}),
+                ("/api/chats/delete", {"id": active_chat}),
+                ("/api/settings", {"model": "another-model"}),
+            ):
+                status, _, body = _request(server, "POST", path, payload)
+                assert status == 409, (path, status, body)
+                assert json.loads(body)["error"] == "busy"
 
             status, _, body = _request(
                 server, "POST", "/api/permission",
@@ -660,3 +680,296 @@ def test_http_chat_busy_permission_compact_reset_and_origin(tmp_path, monkeypatc
             assert snap["allowlist"] == []
     finally:
         release.set()
+
+
+# --------------------------------------------------------------------------
+# Conversations, runtime settings, and responsiveness safeguards
+# --------------------------------------------------------------------------
+
+def test_session_chats_create_switch_delete_and_persist(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    agent.clear_allowlist()
+
+    def fake_run_agent(messages, ask_user, on_event=None):
+        messages.append({"role": "assistant", "content": "پاسخ"})
+        return "پاسخ"
+
+    monkeypatch.setattr(webui, "run_agent", fake_run_agent)
+    state_dir = tmp_path / "state"
+    session = webui.AgentSession(str(tmp_path), prefetch=False,
+                                 state_dir=str(state_dir))
+    try:
+        snap = session.snapshot()
+        assert len(snap["chats"]) == 1
+        first_id = snap["active_chat_id"]
+        assert snap["chats"][0]["id"] == first_id
+        assert snap["chats"][0]["title"] == "گفتگوی جدید"
+        assert snap["chats"][0]["message_count"] == 0
+
+        q = session.subscribe()
+        q.get(timeout=2)  # snapshot
+        session.start_turn("باگ اول را رفع کن")
+        _until(q, lambda e: e["type"] == "turn_done")
+        snap = session.snapshot()
+        first_chat = next(c for c in snap["chats"] if c["id"] == first_id)
+        assert first_chat["title"].startswith("باگ اول")
+        assert first_chat["message_count"] == 2
+
+        agent.ALLOWLIST.add("write_file")
+        second_id = session.create_chat()
+        assert second_id != first_id
+        snap = session.snapshot()
+        assert snap["active_chat_id"] == second_id
+        assert len(snap["chats"]) == 2
+        assert snap["timeline"] == []
+        assert agent.ALLOWLIST == set()
+
+        session.select_chat(first_id)
+        snap = session.snapshot()
+        assert snap["active_chat_id"] == first_id
+        assert [it["kind"] for it in snap["timeline"]] == ["user", "assistant"]
+        assert snap["context"]["messages"] == 2
+        assert agent.ALLOWLIST == {"write_file"}
+        assert session.select_chat(first_id) == first_id
+
+        assert session.delete_chat(second_id) is False
+        events = _until(q, lambda e: e["type"] == "chats")
+        assert [c["id"] for c in events[-1]["chats"]] == [first_id]
+
+        assert session.delete_chat(first_id) is True
+        events = _until(q, lambda e: e["type"] == "snapshot")
+        new_snap = events[-1]
+        assert len(new_snap["chats"]) == 1
+        replacement_id = new_snap["active_chat_id"]
+        assert replacement_id != first_id
+        assert agent.ALLOWLIST == set()
+
+        session.start_turn("گفتگوی ماندگار")
+        _until(q, lambda e: e["type"] == "turn_done")
+        assert session.snapshot()["timeline"][0]["content"] == "گفتگوی ماندگار"
+    finally:
+        session.close()
+
+    reopened = webui.AgentSession(str(tmp_path), prefetch=False,
+                                  state_dir=str(state_dir))
+    try:
+        snap = reopened.snapshot()
+        assert snap["active_chat_id"] == replacement_id
+        assert len(snap["chats"]) == 1
+        assert snap["timeline"][0]["content"] == "گفتگوی ماندگار"
+    finally:
+        reopened.close()
+        agent.clear_allowlist()
+
+
+def test_http_chats_endpoints_new_select_delete(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with _running_server(tmp_path, monkeypatch, prefetch=False) as (server, session):
+        status, _, body = _request(server, "GET", "/api/chats")
+        assert status == 200
+        data = json.loads(body)
+        assert len(data["chats"]) == 1
+        first = data["active_chat_id"]
+
+        status, _, body = _request(server, "POST", "/api/chats/new",
+                                   {"title": "گفتگوی دوم"})
+        assert status == 200
+        second = json.loads(body)["active_chat_id"]
+        assert second != first
+
+        status, _, body = _request(server, "POST", "/api/chats/select",
+                                   {"id": first})
+        assert status == 200
+        assert json.loads(body)["active_chat_id"] == first
+        assert session.snapshot()["active_chat_id"] == first
+
+        status, _, body = _request(server, "POST", "/api/chats/select", {})
+        assert status == 400
+        status, _, body = _request(server, "POST", "/api/chats/select",
+                                   {"id": "nope"})
+        assert status == 404
+        assert json.loads(body)["error"] == "chat_not_found"
+
+        status, _, body = _request(server, "POST", "/api/chats/select",
+                                   {"id": first})
+        assert status == 200
+
+        status, _, body = _request(server, "POST", "/api/chats/delete",
+                                   {"id": second})
+        assert status == 200
+        assert json.loads(body) == {"ok": True, "active_changed": False}
+
+        status, _, body = _request(server, "GET", "/api/chats")
+        chats = json.loads(body)["chats"]
+        assert [c["id"] for c in chats] == [first]
+
+        status, _, body = _request(server, "POST", "/api/chats/delete",
+                                   {"id": "nope"})
+        assert status == 404
+        status, _, body = _request(server, "POST", "/api/chats/new",
+                                   {"title": 5})
+        assert status == 400
+
+
+def test_http_settings_update_masks_key_and_validates(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with _running_server(tmp_path, monkeypatch, prefetch=False) as (server, session):
+        status, _, body = _request(server, "GET", "/api/settings")
+        assert status == 200
+        data = json.loads(body)
+        assert data["settings"]["has_api_key"] is False
+        assert data["settings"]["api_key_hint"] == ""
+
+        secret = "sk-super-secret-1234"
+        status, _, body = _request(server, "POST", "/api/settings", {
+            "base_url": "https://example.test/v1/",
+            "model": "my-model",
+            "api_key": secret,
+        })
+        assert status == 200
+        text = body.decode("utf-8")
+        assert secret not in text
+        payload = json.loads(text)
+        assert payload["ok"] is True
+        assert payload["model"] == {"name": "my-model",
+                                    "base_url": "https://example.test/v1"}
+        assert payload["settings"]["has_api_key"] is True
+        assert payload["settings"]["api_key_hint"].endswith("1234")
+        assert llm.API_KEY == secret
+        assert llm.MODEL == "my-model"
+        assert llm.BASE_URL == "https://example.test/v1"
+        assert agent.MODEL == "my-model"
+        assert agent.client is llm.client
+        assert session.snapshot()["model"]["name"] == "my-model"
+
+        status, _, body = _request(server, "GET", "/api/state")
+        state_text = body.decode("utf-8")
+        assert secret not in state_text
+        snap = json.loads(state_text)
+        assert snap["settings"]["has_api_key"] is True
+        assert len(snap["chats"]) == 1
+        assert snap["active_chat_id"] == snap["chats"][0]["id"]
+
+        # Blank api_key keeps the current one.
+        status, _, body = _request(server, "POST", "/api/settings", {
+            "base_url": "https://example.test/v2",
+            "model": "my-model-2",
+            "api_key": "   ",
+        })
+        assert status == 200
+        assert llm.API_KEY == secret
+        assert llm.BASE_URL == "https://example.test/v2"
+
+        for bad in (
+            {"base_url": "ftp://example.test/v1"},
+            {"base_url": "not a url"},
+            {"model": ""},
+            {"model": "has space"},
+            {"api_key": 123},
+            {"api_key": "sk-\n123"},
+        ):
+            status, _, body = _request(server, "POST", "/api/settings", bad)
+            assert status == 400, (bad, status, body)
+            assert json.loads(body)["error"] == "bad_settings"
+
+        status, _, body = _request(server, "POST", "/api/settings",
+                                   {"clear_api_key": "yes"})
+        assert status == 400
+        assert json.loads(body)["error"] == "bad_request"
+
+        status, _, body = _request(server, "POST", "/api/settings",
+                                   {"clear_api_key": True})
+        assert status == 200
+        payload = json.loads(body)
+        assert payload["settings"]["has_api_key"] is False
+        assert payload["settings"]["api_key_hint"] == ""
+        assert llm.API_KEY is None
+        assert llm.MODEL == "my-model-2"
+
+
+def test_settings_persist_across_server_restart(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    state_dir = tmp_path / ".mycode-state"
+    with _running_server(tmp_path, monkeypatch, prefetch=False) as (server, session):
+        status, _, body = _request(server, "POST", "/api/settings", {
+            "base_url": "https://saved.test/v1",
+            "model": "saved-model",
+            "api_key": "sk-saved-key-9876",
+        })
+        assert status == 200
+
+    saved = webstore.load_settings(str(state_dir))
+    assert saved["api_key"] == "sk-saved-key-9876"
+    assert saved["base_url"] == "https://saved.test/v1"
+    assert saved["model"] == "saved-model"
+
+    llm.configure(api_key=None, base_url=llm.DEFAULT_BASE_URL,
+                  model=llm.DEFAULT_MODEL)
+    with _running_server(tmp_path, monkeypatch, prefetch=False) as (server, session):
+        status, _, body = _request(server, "GET", "/api/settings")
+        data = json.loads(body)
+        assert status == 200
+        assert data["settings"]["has_api_key"] is True
+        assert data["settings"]["model"] == "saved-model"
+        assert data["settings"]["base_url"] == "https://saved.test/v1"
+        assert llm.API_KEY == "sk-saved-key-9876"
+        status, _, body = _request(server, "POST", "/api/settings",
+                                   {"clear_api_key": True})
+        assert status == 200
+
+    # An explicitly cleared key stays cleared even if an env key exists later.
+    llm.configure(api_key="sk-env-key", base_url=llm.DEFAULT_BASE_URL,
+                  model=llm.DEFAULT_MODEL)
+    with _running_server(tmp_path, monkeypatch, prefetch=False) as (server, session):
+        status, _, body = _request(server, "GET", "/api/settings")
+        data = json.loads(body)
+        assert data["settings"]["has_api_key"] is False
+        assert llm.API_KEY is None
+
+
+def test_timeline_tool_output_is_bounded_for_browser(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    big = "\n".join(f"line {i}" for i in range(5000))
+
+    def fake_run_agent(messages, ask_user, on_event=None):
+        on_event("tool_call", {"call_id": "c1", "name": "run_bash",
+                               "args": {"command": "big-output"},
+                               "reason": "test", "decision": "ask"})
+        on_event("tool_result", {"call_id": "c1", "content": big})
+        return "تمام"
+
+    monkeypatch.setattr(webui, "run_agent", fake_run_agent)
+    session = webui.AgentSession(str(tmp_path), prefetch=False)
+    try:
+        q = session.subscribe()
+        q.get(timeout=2)
+        session.start_turn("خروجی بزرگ")
+        events = _until(q, lambda e: e["type"] == "turn_done")
+        update = next(e for e in events if e["type"] == "item_update")
+        assert len(update["patch"]["output"]) <= webui.MAX_TIMELINE_OUTPUT
+        assert "حذف شد" in update["patch"]["output"]
+        snap = session.snapshot()
+        tool = next(it for it in snap["timeline"] if it["kind"] == "tool")
+        assert len(tool["output"]) <= webui.MAX_TIMELINE_OUTPUT
+        assert tool["status"] == "done"
+    finally:
+        session.close()
+
+
+def test_web_ui_contains_chat_list_settings_and_fixed_markdown_regex():
+    root = Path(webui.STATIC_ROOT)
+    html = (root / "index.html").read_text(encoding="utf-8")
+    js = (root / "app.js").read_text(encoding="utf-8")
+    css = (root / "app.css").read_text(encoding="utf-8")
+    assert 'id="chatList"' in html
+    assert 'id="settingsDialog"' in html
+    assert 'id="settingsApiKey"' in html
+    assert "/api/chats/new" in js
+    assert "/api/chats/select" in js
+    assert "/api/chats/delete" in js
+    assert "/api/settings" in js
+    # Regression: recursion in appendInline must not share one global regex.
+    assert "INLINE_PATTERN" in js
+    assert "INLINE_RE" not in js
+    assert ".chat-list" in css
+    assert ".settings-dialog" in css

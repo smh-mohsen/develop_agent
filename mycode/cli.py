@@ -91,21 +91,13 @@ def main(argv=None):
         return 2
     os.chdir(args.cwd)
 
-    if not llm.API_KEY:
-        print("mycode: GapGPT API key is not set.\n"
-              "  Get a key at https://gapgpt.app/platform-v2/tokens\n"
-              "  PowerShell:  $env:GAPGPT_API_KEY = \"sk-...\"\n"
-              "  bash/zsh:    export GAPGPT_API_KEY=sk-...\n"
-              f"Optional: MYCODE_MODEL (default: {llm.DEFAULT_MODEL}) or "
-              f"GAPGPT_BASE_URL (default: {llm.DEFAULT_BASE_URL}).",
-              file=sys.stderr)
-        return 2
-
     if args.web:
         if args.prompt is not None:
             print("mycode: --web cannot be combined with -p/--prompt",
                   file=sys.stderr)
             return 2
+        # The Web UI starts even without a key so the user can enter it (and
+        # the model/base URL) in the in-app settings dialog.
         from .webui import run_web
         try:
             return run_web(
@@ -118,6 +110,16 @@ def main(argv=None):
             print(f"mycode: could not start the Web UI on "
                   f"{args.host}:{args.port}: {e}", file=sys.stderr)
             return 2
+
+    if not llm.API_KEY:
+        print("mycode: GapGPT API key is not set.\n"
+              "  Get a key at https://gapgpt.app/platform-v2/tokens\n"
+              "  PowerShell:  $env:GAPGPT_API_KEY = \"sk-...\"\n"
+              "  bash/zsh:    export GAPGPT_API_KEY=sk-...\n"
+              f"Optional: MYCODE_MODEL (default: {llm.DEFAULT_MODEL}) or "
+              f"GAPGPT_BASE_URL (default: {llm.DEFAULT_BASE_URL}).",
+              file=sys.stderr)
+        return 2
 
     messages = [{"role": "system", "content": build_system_prompt()}]
     first_turn = [True]

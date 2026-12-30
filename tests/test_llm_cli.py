@@ -37,6 +37,30 @@ def test_module_client_points_at_configured_endpoint():
     assert str(llm.client.base_url).rstrip("/") == llm.BASE_URL.rstrip("/")
 
 
+def test_configure_updates_runtime_client_and_can_clear_key(monkeypatch):
+    import mycode.agent as agent
+
+    saved = (llm.API_KEY, llm.BASE_URL, llm.MODEL)
+    try:
+        monkeypatch.setattr(llm, "API_KEY", saved[0])
+        monkeypatch.setattr(llm, "BASE_URL", saved[1])
+        monkeypatch.setattr(llm, "MODEL", saved[2])
+        llm.configure(api_key="sk-live-secret", base_url="https://example.test/v1",
+                      model="custom-model")
+        assert llm.API_KEY == "sk-live-secret"
+        assert llm.BASE_URL == "https://example.test/v1"
+        assert llm.MODEL == "custom-model"
+        assert str(llm.client.base_url).rstrip("/") == "https://example.test/v1"
+        assert agent.client is llm.client
+        assert agent.MODEL == "custom-model"
+        assert llm.mask_api_key(llm.API_KEY) == "…cret"
+        llm.configure(api_key=None)
+        assert llm.API_KEY is None
+        assert llm.MODEL == "custom-model"
+    finally:
+        llm.configure(api_key=saved[0], base_url=saved[1], model=saved[2])
+
+
 # --------------------------------------------------------------------------
 # CLI startup checks
 # --------------------------------------------------------------------------
@@ -94,12 +118,22 @@ def test_cli_version_reports_0_4_0(capsys):
     assert capsys.readouterr().out.strip() == "mycode 0.4.0"
 
 
-def test_cli_web_without_key_still_checks_gapgpt(tmp_path, monkeypatch, capsys):
+def test_cli_web_starts_without_key_so_it_can_be_set_in_app(tmp_path, monkeypatch):
+    import mycode.webui as webui
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli.llm, "API_KEY", None)
+    calls = []
+
+    def fake_run_web(cwd, **kwargs):
+        calls.append((cwd, kwargs))
+        return 0
+
+    monkeypatch.setattr(webui, "run_web", fake_run_web)
     code = cli.main(["--cwd", str(tmp_path), "--web", "--no-browser"])
-    assert code == 2
-    assert "GapGPT API key is not set" in capsys.readouterr().err
+    assert code == 0
+    assert len(calls) == 1
+    assert calls[0][0] == str(tmp_path)
 
 
 def test_cli_web_rejects_prompt_flag(tmp_path, monkeypatch, capsys):

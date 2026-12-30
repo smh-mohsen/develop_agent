@@ -25,6 +25,16 @@
       </div>
 
       <div class="side-scroll">
+        <section class="side-section chats-section" aria-labelledby="sideChatsTitle">
+          <div class="side-label-row">
+            <h2 class="side-label" id="sideChatsTitle">گفتگوها</h2>
+            <button class="mini-add-btn" id="newChatMiniBtn" type="button" aria-label="گفتگوی جدید" title="گفتگوی جدید">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+          <div class="chat-list" id="chatList" role="list" aria-label="فهرست گفتگوها"></div>
+        </section>
+
         <section class="side-section" aria-labelledby="sideProjectTitle">
           <h2 class="side-label" id="sideProjectTitle">پروژه</h2>
           <div class="project-card">
@@ -141,6 +151,9 @@
             <i class="conn-dot" aria-hidden="true"></i>
             <span id="connText">در حال اتصال</span>
           </span>
+          <button class="icon-btn" id="settingsBtn" type="button" aria-label="تنظیمات اتصال" title="تنظیمات اتصال">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+          </button>
           <button class="icon-btn" id="helpBtn" type="button" aria-label="راهنما">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 4 1.9c-.9.6-1.6 1.1-1.6 2.3M12 17h.01"/></svg>
           </button>
@@ -196,6 +209,7 @@
             <li><code>/context</code><span>به‌روزرسانی نوار بودجهٔ توکن</span></li>
             <li><code>/compact</code><span>خلاصه‌کردن پیام‌های قدیمی و آزادکردن زمینه</span></li>
             <li><code>/new</code><span>شروع یک گفتگوی تازه</span></li>
+            <li><code>/settings</code><span>تغییر آدرس سرویس، مدل و کلید API</span></li>
             <li><code>/help</code><span>بازکردن همین راهنما</span></li>
           </ul>
         </section>
@@ -209,7 +223,7 @@
         </section>
         <section class="help-block">
           <h3>نکته‌های امنیتی</h3>
-          <p>ابزارهای فقط‌خواندنی بدون پرسیدن اجرا می‌شوند. فهرست دستورهای خطرناک یک <b>تور ایمنی</b> است، نه sandbox کامل؛ پیش از تأیید، دستور و مسیر فایل را با دقت بخوانید و پورت Web UI را روی شبکه باز نکنید.</p>
+          <p>ابزارهای فقط‌خواندنی بدون پرسیدن اجرا می‌شوند. فهرست دستورهای خطرناک یک <b>تور ایمنی</b> است، نه sandbox کامل؛ پیش از تأیید، دستور و مسیر فایل را با دقت بخوانید و پورت Web UI را روی شبکه باز نکنید. کلید API و تاریخچهٔ گفتگوها فقط روی همین دستگاه (پوشهٔ <code dir="ltr">~/.mycode</code>) ذخیره می‌شود و کلید در پاسخ‌های سرور نمایش داده نمی‌شود.</p>
         </section>
         <section class="help-block">
           <h3>میان‌برها</h3>
@@ -217,6 +231,46 @@
         </section>
       </div>
     </div>
+  </dialog>
+
+  <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
+    <form class="settings-card" id="settingsForm" novalidate>
+      <div class="settings-head">
+        <div>
+          <span class="help-kicker">اتصال به مدل</span>
+          <h2 id="settingsTitle">تنظیمات GapGPT</h2>
+        </div>
+        <button class="icon-btn" id="closeSettingsBtn" type="button" aria-label="بستن تنظیمات">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="settings-body">
+        <p class="settings-intro">آدرس سرویس، نام مدل و کلید API را همین‌جا تغییر دهید. تغییرات بلافاصله برای گفتگوهای بعدی اعمال و به‌صورت محلی روی همین دستگاه ذخیره می‌شود.</p>
+        <label class="field">
+          <span>آدرس سرویس (Base URL)</span>
+          <input id="settingsBaseUrl" name="base_url" type="url" dir="ltr" required placeholder="https://api.gapgpt.ir/v1" autocomplete="off" spellcheck="false">
+          <small>پیش‌فرض: <span dir="ltr">https://api.gapgpt.ir/v1</span></small>
+        </label>
+        <label class="field">
+          <span>نام مدل</span>
+          <input id="settingsModel" name="model" type="text" dir="ltr" required placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>کلید API</span>
+          <input id="settingsApiKey" name="api_key" type="password" dir="ltr" placeholder="کلید جدید (اختیاری)" autocomplete="new-password" spellcheck="false">
+          <small id="settingsKeyStatus">—</small>
+        </label>
+        <label class="check-field" id="clearApiKeyWrap" hidden>
+          <input id="settingsClearKey" type="checkbox">
+          <span>حذف کلید ذخیره‌شده</span>
+        </label>
+        <div class="settings-error" id="settingsError" role="alert" hidden></div>
+      </div>
+      <div class="settings-actions">
+        <button class="btn btn-settings-cancel" id="cancelSettingsBtn" type="button">انصراف</button>
+        <button class="btn btn-settings-save" id="saveSettingsBtn" type="submit">ذخیرهٔ تنظیمات</button>
+      </div>
+    </form>
   </dialog>
 
   <script src="/static/app.js"></script>

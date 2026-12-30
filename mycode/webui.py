@@ -13,12 +13,13 @@ import json
 import os
 import queue
 import threading
+import time
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
-from . import __version__, llm
+from . import __version__, llm, webstore
 from .agent import ALLOWLIST, clear_allowlist, run_agent
 from .context.budget import COMPACT_AT, CONTEXT_WINDOW, context_breakdown
 from .context.compact import compact
@@ -34,19 +35,50 @@ STATIC_TYPES = {
     ".txt": "text/plain; charset=utf-8",
     ".html": "text/html; charset=utf-8",
 }
+DEFAULT_CHAT_TITLE = "گفتگوی جدید"
+MAX_TIMELINE_OUTPUT = 16000
+
+
+def _shorten_output(content, limit=MAX_TIMELINE_OUTPUT):
+    """Keep SSE payloads and DOM tool cards small enough to stay responsive."""
+    if len(content) <= limit:
+        return content
+    head = max(0, int(limit * 0.6))
+    tail = max(0, limit - head - 128)
+    omitted = len(content) - head - tail
+    marker = f"\n… [{omitted:,} کاراکتر از خروجی برای نمایش حذف شد] …\n"
+    return content[:head] + marker + (content[-tail:] if tail else "")
+
+
+def _derive_title(text, limit=42):
+    clean = " ".join(str(text or "").split())
+    if not clean:
+        return DEFAULT_CHAT_TITLE
+    if len(clean) <= limit:
+        return clean
+    return clean[:limit - 1].rstrip() + "…"
 
 
 class SessionBusy(RuntimeError):
     """Raised when a request arrives while the agent is running."""
 
 
-class AgentSession:
-    """One conversation shared by every browser tab connected to this server."""
+class ChatNotFound(LookupError):
+    """Raised when a chat id does not exist."""
 
-    def __init__(self, cwd, prefetch=True, prefetch_files=40):
+
+class AgentSession:
+    """Project workspace shared by every browser tab connected to this server.
+
+    Multiple conversations are kept under one busy lock; the active chat's
+    messages/timeline are exposed on ``self`` for the rest of the web layer.
+    """
+
+    def __init__(self, cwd, prefetch=True, prefetch_files=40, state_dir=None):
         self.cwd = os.path.abspath(cwd)
         self.prefetch = prefetch
         self.prefetch_files = prefetch_files
+        self.state_dir = os.path.abspath(state_dir) if state_dir else None
         self.lock = threading.RLock()
         self.subscribers = set()
         self.seq = 0
@@ -59,8 +91,10 @@ class AgentSession:
         self._pending = {}          # permission id -> {event, decision, item_id}
         self._tool_items = {}       # tool_call id -> timeline item id
         self._current_tool_item = None
+        self.chats = {}
+        self.active_chat_id = None
         with self.lock:
-            self._reset_locked()
+            self._load_chats_locked()
 
     # ------------------------------------------------------------------
     # state helpers (always called with self.lock held unless noted)
@@ -87,6 +121,170 @@ class AgentSession:
         self._emit_locked({"type": "context", "context": ctx})
         return ctx
 
+    def _settings_payload_locked(self):
+        return {
+            "base_url": llm.BASE_URL,
+            "model": llm.MODEL,
+            "has_api_key": bool(llm.API_KEY),
+            "api_key_hint": llm.mask_api_key(llm.API_KEY),
+        }
+
+    def _new_chat_locked(self, title=None):
+        now = time.time()
+        chat_id = "c" + uuid.uuid4().hex[:10]
+        while chat_id in self.chats:
+            chat_id = "c" + uuid.uuid4().hex[:10]
+        clean_title = " ".join(str(title or "").split())[:80]
+        return {
+            "id": chat_id,
+            "title": clean_title or DEFAULT_CHAT_TITLE,
+            "created_at": now,
+            "updated_at": now,
+            "messages": [{"role": "system", "content": build_system_prompt()}],
+            "timeline": [],
+            "first_turn": True,
+            "allowlist": [],
+        }
+
+    def _normalise_chat_locked(self, raw, now):
+        if not isinstance(raw, dict):
+            return None
+        chat_id = raw.get("id")
+        if not isinstance(chat_id, str) or not chat_id or chat_id in self.chats:
+            return None
+        messages = raw.get("messages")
+        messages = [m for m in messages if isinstance(m, dict)] if isinstance(messages, list) else []
+        system_prompt = build_system_prompt()
+        if messages and messages[0].get("role") == "system":
+            messages[0] = {**messages[0], "content": system_prompt}
+        else:
+            messages.insert(0, {"role": "system", "content": system_prompt})
+
+        timeline = []
+        raw_timeline = raw.get("timeline")
+        if isinstance(raw_timeline, list):
+            for item in raw_timeline:
+                if not isinstance(item, dict) or not item.get("kind"):
+                    continue
+                if item.get("kind") == "tool" and item.get("status") in ("running", "waiting"):
+                    item["status"] = "error"
+                    item["permission_id"] = None
+                    if not item.get("output"):
+                        item["output"] = "این اجرا پیش از پایان متوقف شد."
+                timeline.append(item)
+        max_seq = self.seq
+        for item in timeline:
+            item_id = item.get("id")
+            if isinstance(item_id, str) and item_id.startswith("i") and item_id[1:].isdigit():
+                max_seq = max(max_seq, int(item_id[1:]))
+        self.seq = max_seq
+        for item in timeline:
+            if not isinstance(item.get("id"), str) or not item.get("id"):
+                item["id"] = self._new_id_locked()
+
+        title = raw.get("title")
+        title = " ".join(str(title or "").split())[:80] or DEFAULT_CHAT_TITLE
+        allowlist = raw.get("allowlist")
+        allowlist = [str(x) for x in allowlist] if isinstance(allowlist, list) else []
+        first_turn = raw.get("first_turn")
+        if not isinstance(first_turn, bool):
+            first_turn = not any(it.get("kind") == "user" for it in timeline)
+        try:
+            created_at = float(raw.get("created_at"))
+        except (TypeError, ValueError):
+            created_at = now
+        try:
+            updated_at = float(raw.get("updated_at"))
+        except (TypeError, ValueError):
+            updated_at = created_at
+        return {
+            "id": chat_id,
+            "title": title,
+            "created_at": created_at,
+            "updated_at": updated_at,
+            "messages": messages,
+            "timeline": timeline,
+            "first_turn": first_turn,
+            "allowlist": allowlist,
+        }
+
+    def _load_chats_locked(self):
+        now = time.time()
+        saved = webstore.load_chats(self.state_dir, self.cwd) if self.state_dir else {}
+        raw_chats = saved.get("chats") if isinstance(saved, dict) else []
+        if isinstance(raw_chats, list):
+            for raw in raw_chats:
+                chat = self._normalise_chat_locked(raw, now)
+                if chat is not None:
+                    self.chats[chat["id"]] = chat
+        if not self.chats:
+            chat = self._new_chat_locked()
+            self.chats[chat["id"]] = chat
+        active = saved.get("active_chat_id") if isinstance(saved, dict) else None
+        if active not in self.chats:
+            active = max(self.chats.values(), key=lambda c: c["updated_at"])["id"]
+        self._bind_chat_locked(active)
+
+    def _bind_chat_locked(self, chat_id):
+        chat = self.chats[chat_id]
+        self.active_chat_id = chat_id
+        self.messages = chat["messages"]
+        self.timeline = chat["timeline"]
+        self.first_turn = bool(chat.get("first_turn", True))
+        clear_allowlist()
+        ALLOWLIST.update(chat.get("allowlist") or [])
+
+    def _sync_active_locked(self):
+        chat = self.chats.get(self.active_chat_id)
+        if chat is None:
+            return
+        chat["messages"] = self.messages
+        chat["timeline"] = self.timeline
+        chat["first_turn"] = self.first_turn
+        chat["allowlist"] = sorted(ALLOWLIST)
+
+    def _persist_locked(self):
+        if not self.state_dir:
+            return
+        self._sync_active_locked()
+        payload = {
+            "version": 1,
+            "active_chat_id": self.active_chat_id,
+            "chats": [self.chats[cid] for cid in sorted(
+                self.chats, key=lambda key: self.chats[key]["created_at"])],
+        }
+        try:
+            webstore.save_chats(self.state_dir, self.cwd, payload)
+        except OSError:
+            pass
+
+    def _chat_meta_locked(self, chat):
+        timeline = chat.get("timeline") or []
+        return {
+            "id": chat["id"],
+            "title": chat["title"],
+            "created_at": chat["created_at"],
+            "updated_at": chat["updated_at"],
+            "message_count": sum(1 for it in timeline
+                                 if it.get("kind") in ("user", "assistant")),
+            "busy": bool(self.busy and chat["id"] == self.active_chat_id),
+        }
+
+    def _chats_list_locked(self):
+        chats = sorted(self.chats.values(),
+                       key=lambda c: (c["updated_at"], c["created_at"]),
+                       reverse=True)
+        return [self._chat_meta_locked(c) for c in chats]
+
+    def _emit_chats_locked(self):
+        self._emit_locked({"type": "chats", "chats": self._chats_list_locked()})
+
+    def _clear_pending_locked(self):
+        self.pending_permission = None
+        self._pending.clear()
+        self._tool_items.clear()
+        self._current_tool_item = None
+
     def _snapshot_locked(self):
         return {
             "type": "snapshot",
@@ -100,6 +298,9 @@ class AgentSession:
                 "prefetch_files": self.prefetch_files,
             },
             "model": {"name": llm.MODEL, "base_url": llm.BASE_URL},
+            "settings": self._settings_payload_locked(),
+            "chats": self._chats_list_locked(),
+            "active_chat_id": self.active_chat_id,
             "allowlist": sorted(ALLOWLIST),
             "busy": self.busy,
             "timeline": copy.deepcopy(self.timeline),
@@ -116,6 +317,11 @@ class AgentSession:
         return None
 
     def _reset_locked(self):
+        chat = self.chats.get(self.active_chat_id)
+        if chat is None:
+            chat = self._new_chat_locked()
+            self.chats[chat["id"]] = chat
+            self.active_chat_id = chat["id"]
         clear_allowlist()
         self.messages = [{"role": "system", "content": build_system_prompt()}]
         self.timeline = []
@@ -125,6 +331,12 @@ class AgentSession:
         self._tool_items.clear()
         self._current_tool_item = None
         self.busy = False
+        chat["title"] = DEFAULT_CHAT_TITLE
+        chat["messages"] = self.messages
+        chat["timeline"] = self.timeline
+        chat["first_turn"] = True
+        chat["allowlist"] = []
+        chat["updated_at"] = time.time()
 
     def _add_note_locked(self, content, tone="info"):
         item = {"id": self._new_id_locked(), "kind": "note",
@@ -132,6 +344,11 @@ class AgentSession:
         self.timeline.append(item)
         self._emit_locked({"type": "item", "item": copy.deepcopy(item)})
         return item
+
+    def _touch_active_locked(self):
+        chat = self.chats.get(self.active_chat_id)
+        if chat is not None:
+            chat["updated_at"] = time.time()
 
     # ------------------------------------------------------------------
     # public read API
@@ -144,6 +361,165 @@ class AgentSession:
     def context_info(self):
         with self.lock:
             return self._context_locked()
+
+    def list_chats(self):
+        with self.lock:
+            return {"chats": self._chats_list_locked(),
+                    "active_chat_id": self.active_chat_id}
+
+    def settings_info(self):
+        with self.lock:
+            return {"settings": self._settings_payload_locked(),
+                    "model": {"name": llm.MODEL, "base_url": llm.BASE_URL}}
+
+    # ------------------------------------------------------------------
+    # conversations + runtime settings
+    # ------------------------------------------------------------------
+
+    def create_chat(self, title=None):
+        with self.lock:
+            if self.closed:
+                raise SessionBusy("سرور در حال بسته‌شدن است.")
+            if self.busy:
+                raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
+            self._sync_active_locked()
+            chat = self._new_chat_locked(title)
+            self.chats[chat["id"]] = chat
+            self._bind_chat_locked(chat["id"])
+            self._clear_pending_locked()
+            self._persist_locked()
+            self._emit_locked(self._snapshot_locked())
+            return chat["id"]
+
+    def select_chat(self, chat_id):
+        with self.lock:
+            if self.closed:
+                raise SessionBusy("سرور در حال بسته‌شدن است.")
+            if self.busy:
+                raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
+            if chat_id not in self.chats:
+                raise ChatNotFound(chat_id)
+            if chat_id == self.active_chat_id:
+                return chat_id
+            self._sync_active_locked()
+            self._bind_chat_locked(chat_id)
+            self._clear_pending_locked()
+            self._persist_locked()
+            self._emit_locked(self._snapshot_locked())
+            return chat_id
+
+    def delete_chat(self, chat_id):
+        with self.lock:
+            if self.closed:
+                raise SessionBusy("سرور در حال بسته‌شدن است.")
+            if self.busy:
+                raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
+            if chat_id not in self.chats:
+                raise ChatNotFound(chat_id)
+            self._sync_active_locked()
+            was_active = chat_id == self.active_chat_id
+            del self.chats[chat_id]
+            active_changed = False
+            if not self.chats:
+                chat = self._new_chat_locked()
+                self.chats[chat["id"]] = chat
+                self._bind_chat_locked(chat["id"])
+                self._clear_pending_locked()
+                active_changed = True
+            elif was_active:
+                next_chat = max(self.chats.values(),
+                                key=lambda c: (c["updated_at"], c["created_at"]))
+                self._bind_chat_locked(next_chat["id"])
+                self._clear_pending_locked()
+                active_changed = True
+            self._persist_locked()
+            if active_changed:
+                self._emit_locked(self._snapshot_locked())
+            else:
+                self._emit_chats_locked()
+            return active_changed
+
+    def update_settings(self, base_url=None, model=None, api_key=None,
+                        clear_api_key=False):
+        if not isinstance(clear_api_key, bool):
+            raise ValueError("clear_api_key must be a boolean")
+        if base_url is not None:
+            if not isinstance(base_url, str):
+                raise ValueError("base_url must be a string")
+            base_url = base_url.strip().rstrip("/")
+            parsed = urlparse(base_url)
+            if (parsed.scheme not in ("http", "https") or not parsed.netloc
+                    or any(ch.isspace() for ch in base_url)):
+                raise ValueError("base_url باید یک آدرس معتبر http(s) باشد.")
+            if len(base_url) > 500:
+                raise ValueError("base_url خیلی طولانی است.")
+        if model is not None:
+            if not isinstance(model, str):
+                raise ValueError("model must be a string")
+            model = model.strip()
+            if not model:
+                raise ValueError("نام مدل نمی‌تواند خالی باشد.")
+            if len(model) > 200 or any(ch.isspace() for ch in model):
+                raise ValueError("نام مدل معتبر نیست.")
+        if api_key is not None:
+            if not isinstance(api_key, str):
+                raise ValueError("api_key must be a string")
+            api_key = api_key.strip()
+            if any(ord(ch) < 32 for ch in api_key):
+                raise ValueError("کلید API شامل کاراکتر غیرمجاز است.")
+            if len(api_key) > 500:
+                raise ValueError("کلید API خیلی طولانی است.")
+            # A blank input means "keep the current key"; clearing is explicit.
+            if not api_key:
+                api_key = None
+        with self.lock:
+            if self.closed:
+                raise SessionBusy("سرور در حال بسته‌شدن است.")
+            if self.busy:
+                raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
+            new_base_url = base_url if base_url is not None else llm.BASE_URL
+            new_model = model if model is not None else llm.MODEL
+            if clear_api_key:
+                new_api_key = None
+            elif api_key is not None:
+                new_api_key = api_key
+            else:
+                new_api_key = llm.API_KEY
+            try:
+                llm.configure(api_key=new_api_key, base_url=new_base_url,
+                              model=new_model)
+            except Exception as e:
+                raise ValueError(f"اعتبارسنجی تنظیمات ناموفق بود: {e}")
+            if self.state_dir:
+                try:
+                    webstore.save_settings(self.state_dir, {
+                        "api_key": new_api_key or "",
+                        "base_url": new_base_url,
+                        "model": new_model,
+                    })
+                except OSError:
+                    pass
+            prompt = build_system_prompt()
+            for chat in self.chats.values():
+                messages = chat.get("messages") or []
+                if messages and messages[0].get("role") == "system":
+                    messages[0] = {**messages[0], "content": prompt}
+                else:
+                    messages.insert(0, {"role": "system", "content": prompt})
+                chat["messages"] = messages
+                if chat["id"] == self.active_chat_id:
+                    self.messages = messages
+            self._persist_locked()
+            payload = {
+                "type": "settings",
+                "settings": self._settings_payload_locked(),
+                "model": {"name": llm.MODEL, "base_url": llm.BASE_URL},
+                "context": self._context_locked(),
+            }
+            self._emit_locked(payload)
+            result = {"settings": payload["settings"], "model": payload["model"],
+                      "context": payload["context"]}
+            return result
 
     # ------------------------------------------------------------------
     # SSE subscribers
@@ -180,6 +556,10 @@ class AgentSession:
             if self.busy:
                 raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
             self.busy = True
+            chat = self.chats[self.active_chat_id]
+            if chat.get("title") == DEFAULT_CHAT_TITLE:
+                chat["title"] = _derive_title(text)
+            chat["updated_at"] = time.time()
             content = text
             prefetched = False
             if self.first_turn and self.prefetch:
@@ -194,7 +574,9 @@ class AgentSession:
             self.timeline.append(item)
             self._emit_locked({"type": "item", "item": copy.deepcopy(item)})
             self._emit_locked({"type": "turn_start",
-                               "user_item_id": item["id"]})
+                               "user_item_id": item["id"],
+                               "title": chat["title"]})
+            self._persist_locked()
         worker = threading.Thread(target=self._run_turn, name="mycode-turn",
                                   daemon=True)
         worker.start()
@@ -221,9 +603,13 @@ class AgentSession:
                         "content": text,
                         "tone": "warn" if stopped else "normal"}
             self.timeline.append(item)
+            chat = self.chats.get(self.active_chat_id)
+            if chat is not None:
+                chat["updated_at"] = time.time()
             self._emit_locked({"type": "item", "item": copy.deepcopy(item)})
             self.busy = False
             self._current_tool_item = None
+            self._persist_locked()
             ctx = self._emit_context_locked()
             event_type = "turn_error" if error is not None else "turn_done"
             payload = {"type": event_type, "context": ctx,
@@ -252,6 +638,8 @@ class AgentSession:
                 self.timeline.append(item)
                 self._tool_items[call_id] = item["id"]
                 self._current_tool_item = item["id"]
+                self._touch_active_locked()
+                self._persist_locked()
                 self._emit_locked({"type": "item", "item": copy.deepcopy(item)})
             elif kind == "tool_result":
                 call_id = data.get("call_id")
@@ -261,7 +649,10 @@ class AgentSession:
                 content = data.get("content")
                 if not isinstance(content, str):
                     content = str(content)
-                item["output"] = content
+                # The model still receives the full tool result via messages;
+                # the browser only needs a bounded preview to stay responsive.
+                display = _shorten_output(content)
+                item["output"] = display
                 if item["status"] in ("running", "waiting"):
                     if content.startswith("<tool_error>the user denied"):
                         item["status"] = "denied"
@@ -270,10 +661,12 @@ class AgentSession:
                     else:
                         item["status"] = "done"
                 self._tool_items.pop(call_id, None)
+                self._touch_active_locked()
+                self._persist_locked()
                 self._emit_locked({
                     "type": "item_update",
                     "id": item["id"],
-                    "patch": {"status": item["status"], "output": content,
+                    "patch": {"status": item["status"], "output": display,
                               "permission_id": None},
                 })
                 self._emit_locked({"type": "allowlist",
@@ -281,6 +674,8 @@ class AgentSession:
             elif kind == "compacted":
                 before = data.get("before", 0)
                 after = data.get("after", 0)
+                self._touch_active_locked()
+                self._persist_locked()
                 self._add_note_locked(
                     f"تاریخچه به‌طور خودکار فشرده شد: {before:,} → {after:,} توکن",
                     tone="info")
@@ -384,6 +779,8 @@ class AgentSession:
                         "(سیستم‌پرامپت + خلاصه + پیام‌های اخیر حفظ شد).",
                         tone="good")
                     compacted = True
+                self._touch_active_locked()
+                self._persist_locked()
                 ctx = self._emit_context_locked()
                 self._emit_locked({"type": "turn_done", "context": ctx,
                                    "compacted": compacted})
@@ -399,6 +796,7 @@ class AgentSession:
             if self.busy:
                 raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
             self._reset_locked()
+            self._persist_locked()
             self._emit_locked(self._snapshot_locked())
 
     def close(self):
@@ -556,6 +954,12 @@ class WebHandler(BaseHTTPRequestHandler):
         if path == "/api/context":
             self._send_json(200, {"context": session.context_info()})
             return
+        if path == "/api/chats":
+            self._send_json(200, session.list_chats())
+            return
+        if path == "/api/settings":
+            self._send_json(200, session.settings_info())
+            return
         if path == "/api/events":
             self._handle_sse(session)
             return
@@ -659,6 +1063,74 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True})
             return
 
+        if path == "/api/chats/new":
+            title = data.get("title")
+            if title is not None and not isinstance(title, str):
+                self._send_error_json(400, "bad_request",
+                                      "title must be a string")
+                return
+            try:
+                chat_id = session.create_chat(title)
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            else:
+                self._send_json(200, {"ok": True, "active_chat_id": chat_id})
+            return
+
+        if path == "/api/chats/select":
+            chat_id = data.get("id")
+            if not isinstance(chat_id, str) or not chat_id:
+                self._send_error_json(400, "bad_request", "id is required")
+                return
+            try:
+                active = session.select_chat(chat_id)
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ChatNotFound:
+                self._send_error_json(404, "chat_not_found",
+                                      "این گفتگو پیدا نشد.")
+            else:
+                self._send_json(200, {"ok": True, "active_chat_id": active})
+            return
+
+        if path == "/api/chats/delete":
+            chat_id = data.get("id")
+            if not isinstance(chat_id, str) or not chat_id:
+                self._send_error_json(400, "bad_request", "id is required")
+                return
+            try:
+                active_changed = session.delete_chat(chat_id)
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ChatNotFound:
+                self._send_error_json(404, "chat_not_found",
+                                      "این گفتگو پیدا نشد.")
+            else:
+                self._send_json(200, {"ok": True,
+                                      "active_changed": active_changed})
+            return
+
+        if path == "/api/settings":
+            clear_flag = data.get("clear_api_key", False)
+            if not isinstance(clear_flag, bool):
+                self._send_error_json(400, "bad_request",
+                                      "clear_api_key must be a boolean")
+                return
+            try:
+                result = session.update_settings(
+                    base_url=data.get("base_url"),
+                    model=data.get("model"),
+                    api_key=data.get("api_key"),
+                    clear_api_key=clear_flag,
+                )
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ValueError as e:
+                self._send_error_json(400, "bad_settings", str(e))
+            else:
+                self._send_json(200, {"ok": True, **result})
+            return
+
         self._send_json(404, {"error": "not_found"})
 
 
@@ -674,12 +1146,32 @@ class WebServer(ThreadingHTTPServer):
         super().__init__(address, WebHandler)
 
 
+def _apply_saved_settings(state_dir):
+    saved = webstore.load_settings(state_dir)
+    kwargs = {}
+    if "api_key" in saved:
+        kwargs["api_key"] = saved["api_key"] or None
+    if saved.get("base_url"):
+        kwargs["base_url"] = saved["base_url"]
+    if saved.get("model"):
+        kwargs["model"] = saved["model"]
+    if kwargs:
+        try:
+            llm.configure(**kwargs)
+        except Exception:
+            pass
+
+
 def create_server(cwd, host="127.0.0.1", port=8765, prefetch=True,
-                  prefetch_files=40):
+                  prefetch_files=40, state_dir=None):
     """Create (but do not start) a WebServer + AgentSession for `cwd`."""
     os.chdir(cwd)
+    state_dir = (os.path.abspath(state_dir) if state_dir
+                 else webstore.default_state_dir())
+    _apply_saved_settings(state_dir)
     session = AgentSession(os.getcwd(), prefetch=prefetch,
-                           prefetch_files=prefetch_files)
+                           prefetch_files=prefetch_files,
+                           state_dir=state_dir)
     try:
         server = WebServer((host, port), session)
     except Exception:
@@ -697,16 +1189,18 @@ def _browser_url(host, port):
 
 
 def run_web(cwd, host="127.0.0.1", port=8765, prefetch=True,
-            prefetch_files=40, open_browser=True):
+            prefetch_files=40, open_browser=True, state_dir=None):
     """Start the local Web UI and block until Ctrl+C."""
     server, session = create_server(cwd, host=host, port=port, prefetch=prefetch,
-                                    prefetch_files=prefetch_files)
+                                    prefetch_files=prefetch_files,
+                                    state_dir=state_dir)
     actual_port = server.server_address[1]
     url = _browser_url(host, actual_port)
     print(f"mycode web UI {__version__}")
     print(f"  local:     {url}")
     print(f"  project:   {os.getcwd()}")
     print(f"  model:     {llm.MODEL} via {llm.BASE_URL}")
+    print(f"  API key:   {'configured' if llm.API_KEY else 'not set - add it in the Web UI settings'}")
     print(f"  AGENTS.md: {'loaded' if session.snapshot()['project']['memory_loaded'] else 'not found'}")
     if host not in ("127.0.0.1", "localhost", "::1"):
         print("  warning:   binding a non-loopback host exposes file-editing tools "

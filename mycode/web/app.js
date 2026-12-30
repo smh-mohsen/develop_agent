@@ -37,10 +37,13 @@
     allowlistBox: $("allowlistBox"),
     allowlistList: $("allowlistList"),
     newChatBtn: $("newChatBtn"),
+    newChatMiniBtn: $("newChatMiniBtn"),
+    chatList: $("chatList"),
     topProjectName: $("topProjectName"),
     topModelName: $("topModelName"),
     connBadge: $("connBadge"),
     connText: $("connText"),
+    settingsBtn: $("settingsBtn"),
     helpBtn: $("helpBtn"),
     themeBtn: $("themeBtn"),
     chat: $("chat"),
@@ -53,6 +56,18 @@
     toastRegion: $("toastRegion"),
     helpDialog: $("helpDialog"),
     closeHelpBtn: $("closeHelpBtn"),
+    settingsDialog: $("settingsDialog"),
+    settingsForm: $("settingsForm"),
+    settingsBaseUrl: $("settingsBaseUrl"),
+    settingsModel: $("settingsModel"),
+    settingsApiKey: $("settingsApiKey"),
+    settingsKeyStatus: $("settingsKeyStatus"),
+    clearApiKeyWrap: $("clearApiKeyWrap"),
+    settingsClearKey: $("settingsClearKey"),
+    settingsError: $("settingsError"),
+    closeSettingsBtn: $("closeSettingsBtn"),
+    cancelSettingsBtn: $("cancelSettingsBtn"),
+    saveSettingsBtn: $("saveSettingsBtn"),
   };
 
   const state = {
@@ -61,9 +76,15 @@
     busy: false,
     submitting: false,
     compacting: false,
+    chatActionBusy: false,
+    settingsSaving: false,
+    noKeyToastShown: false,
     version: "",
     project: { name: "mycode", cwd: "", memory_loaded: false, prefetch: true, prefetch_files: 40 },
     model: { name: "", base_url: "" },
+    settings: { base_url: "", model: "", has_api_key: false, api_key_hint: "" },
+    chats: [],
+    activeChatId: null,
     allowlist: [],
     timeline: [],
     pendingPermission: null,
@@ -186,6 +207,7 @@
         break;
       case "turn_start":
         state.busy = true;
+        if (ev.title) touchActiveChat({ title: ev.title });
         updateComposer();
         renderTyping();
         break;
@@ -193,12 +215,14 @@
         state.busy = false;
         if (ev.context) updateContext(ev.context);
         if (ev.allowlist) applyAllowlist(ev.allowlist);
+        touchActiveChat();
         updateComposer();
         renderTyping();
         break;
       case "turn_error":
         state.busy = false;
         if (ev.context) updateContext(ev.context);
+        touchActiveChat();
         updateComposer();
         renderTyping();
         if (ev.message) toast(ev.message, "error", 5000);
@@ -208,6 +232,13 @@
         break;
       case "allowlist":
         applyAllowlist(ev.allowlist);
+        break;
+      case "chats":
+        state.chats = Array.isArray(ev.chats) ? ev.chats : [];
+        renderChatList();
+        break;
+      case "settings":
+        applySettingsEvent(ev);
         break;
       default:
         break;
@@ -219,6 +250,9 @@
     state.version = snap.version || state.version;
     state.project = snap.project || state.project;
     state.model = snap.model || state.model;
+    state.settings = snap.settings || state.settings;
+    state.chats = Array.isArray(snap.chats) ? snap.chats : state.chats;
+    state.activeChatId = snap.active_chat_id || state.activeChatId;
     state.allowlist = Array.isArray(snap.allowlist) ? snap.allowlist : [];
     state.busy = !!snap.busy;
     state.timeline = Array.isArray(snap.timeline) ? snap.timeline : [];
@@ -229,8 +263,13 @@
     state.connected = true;
     els.connBadge.dataset.state = "online";
     els.connText.textContent = "متصل";
+    if (state.settings.has_api_key) state.noKeyToastShown = true;
     renderAll();
     requestAnimationFrame(() => scrollToBottom(false));
+    if (!state.settings.has_api_key && !state.noKeyToastShown) {
+      state.noKeyToastShown = true;
+      toast("کلید API ثبت نشده است؛ از دکمهٔ تنظیمات بالای صفحه آن را وارد کنید.", "warn", 6000);
+    }
   }
 
   // ------------------------------------------------------------------
@@ -304,6 +343,302 @@
     els.allowlistBox.hidden = list.length === 0;
     els.allowlistList.textContent = "";
     list.forEach((entry) => els.allowlistList.appendChild(span("chip", entry)));
+  }
+
+  // ------------------------------------------------------------------
+  // Conversations (chat list)
+  // ------------------------------------------------------------------
+
+  function chatControlsBlocked() {
+    return !state.connected || !state.booted || state.busy || state.compacting || state.chatActionBusy;
+  }
+
+  function sortChats() {
+    state.chats.sort((a, b) => (Number(b.updated_at) || 0) - (Number(a.updated_at) || 0));
+  }
+
+  function renderChatList() {
+    if (!els.chatList) return;
+    els.chatList.textContent = "";
+    sortChats();
+    const chats = state.chats || [];
+    if (!chats.length) {
+      els.chatList.appendChild(div("chat-list-empty", "هنوز گفتگویی ثبت نشده است."));
+      return;
+    }
+    const blocked = chatControlsBlocked();
+    chats.forEach((chat) => {
+      const item = div("chat-item");
+      item.dataset.chatId = chat.id;
+      item.setAttribute("role", "listitem");
+      if (chat.id === state.activeChatId) item.dataset.active = "true";
+
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "chat-open";
+      open.disabled = blocked;
+      if (chat.id === state.activeChatId) open.setAttribute("aria-current", "true");
+      const title = chat.title || "گفتگوی جدید";
+      const count = Number(chat.message_count) || 0;
+      open.append(
+        span("chat-title", title),
+        span("chat-meta", count > 0 ? `${faNum(count)} پیام` : "خالی")
+      );
+      open.addEventListener("click", () => selectChat(chat.id));
+
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "chat-delete";
+      del.disabled = blocked;
+      del.textContent = "×";
+      del.title = "حذف گفتگو";
+      del.setAttribute("aria-label", `حذف گفتگو: ${title}`);
+      del.addEventListener("click", (e) => {
+        e.stopPropagation();
+        deleteChat(chat);
+      });
+
+      item.append(open, del);
+      els.chatList.appendChild(item);
+    });
+  }
+
+  function setChatControlsDisabled(blocked) {
+    if (!els.chatList) return;
+    els.chatList.querySelectorAll("button").forEach((btn) => { btn.disabled = blocked; });
+  }
+
+  function touchActiveChat(patch) {
+    const chat = state.chats.find((c) => c.id === state.activeChatId);
+    if (!chat) return;
+    if (patch) Object.assign(chat, patch);
+    chat.updated_at = Date.now() / 1000;
+    renderChatList();
+  }
+
+  function syncActiveChatFromTimeline() {
+    const chat = state.chats.find((c) => c.id === state.activeChatId);
+    if (!chat) return;
+    chat.message_count = state.timeline.filter(
+      (it) => it.kind === "user" || it.kind === "assistant"
+    ).length;
+    chat.updated_at = Date.now() / 1000;
+    renderChatList();
+  }
+
+  async function selectChat(chatId) {
+    if (chatId === state.activeChatId) {
+      closeSidebar();
+      return;
+    }
+    if (chatControlsBlocked()) {
+      toast("تا پایان کار فعلی صبر کنید.", "info");
+      return;
+    }
+    state.chatActionBusy = true;
+    updateComposer();
+    try {
+      const res = await fetch("/api/chats/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: chatId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "تغییر گفتگو ناموفق بود.");
+      closeSidebar();
+      if (canSend()) els.promptInput.focus();
+    } catch (err) {
+      toast(err.message || "تغییر گفتگو ناموفق بود.", "error");
+    } finally {
+      state.chatActionBusy = false;
+      updateComposer();
+    }
+  }
+
+  async function createNewChat() {
+    if (chatControlsBlocked()) {
+      toast("تا پایان کار فعلی صبر کنید.", "info");
+      return;
+    }
+    const active = state.chats.find((c) => c.id === state.activeChatId);
+    const activeEmpty = state.timeline.length === 0
+      && (!active || (Number(active.message_count) || 0) === 0);
+    if (activeEmpty) {
+      closeSidebar();
+      els.promptInput.focus();
+      return;
+    }
+    state.chatActionBusy = true;
+    updateComposer();
+    try {
+      const res = await fetch("/api/chats/new", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "شروع گفتگوی جدید ناموفق بود.");
+      closeSidebar();
+      els.promptInput.focus();
+    } catch (err) {
+      toast(err.message || "شروع گفتگوی جدید ناموفق بود.", "error");
+    } finally {
+      state.chatActionBusy = false;
+      updateComposer();
+    }
+  }
+
+  async function deleteChat(chat) {
+    if (chatControlsBlocked()) {
+      toast("تا پایان کار فعلی صبر کنید.", "info");
+      return;
+    }
+    const title = chat.title || "گفتگوی جدید";
+    if (!window.confirm(`گفتگوی «${title}» حذف شود؟`)) return;
+    state.chatActionBusy = true;
+    updateComposer();
+    try {
+      const res = await fetch("/api/chats/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: chat.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "حذف گفتگو ناموفق بود.");
+      toast("گفتگو حذف شد.", "info");
+    } catch (err) {
+      toast(err.message || "حذف گفتگو ناموفق بود.", "error");
+    } finally {
+      state.chatActionBusy = false;
+      updateComposer();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Runtime settings (base URL / model / API key)
+  // ------------------------------------------------------------------
+
+  function refreshSettingsStatus() {
+    const s = state.settings || {};
+    if (els.settingsKeyStatus) {
+      els.settingsKeyStatus.textContent = s.has_api_key
+        ? `کلید ذخیره شده است (${s.api_key_hint || "…"}) — برای تغییر، کلید جدید وارد کنید.`
+        : "هنوز کلیدی ثبت نشده است؛ کلید GapGPT خود را وارد کنید.";
+    }
+    if (els.clearApiKeyWrap) els.clearApiKeyWrap.hidden = !s.has_api_key;
+    if (!s.has_api_key && els.settingsClearKey) els.settingsClearKey.checked = false;
+  }
+
+  function showSettingsError(message) {
+    if (!els.settingsError) return;
+    if (!message) {
+      els.settingsError.hidden = true;
+      els.settingsError.textContent = "";
+      return;
+    }
+    els.settingsError.hidden = false;
+    els.settingsError.textContent = message;
+  }
+
+  function updateSettingsButtons() {
+    if (els.saveSettingsBtn) {
+      const blocked = state.settingsSaving || !state.connected || state.busy || state.compacting;
+      els.saveSettingsBtn.disabled = blocked;
+      els.saveSettingsBtn.textContent = state.settingsSaving ? "در حال ذخیره…" : "ذخیرهٔ تنظیمات";
+    }
+    if (els.settingsBtn) els.settingsBtn.disabled = !state.connected || !state.booted;
+  }
+
+  function applySettingsEvent(ev) {
+    if (ev.settings) state.settings = ev.settings;
+    if (state.settings.has_api_key) state.noKeyToastShown = true;
+    if (ev.model) state.model = ev.model;
+    if (ev.context) updateContext(ev.context);
+    updateSidebar();
+    refreshSettingsStatus();
+    updateSettingsButtons();
+    updateComposer();
+  }
+
+  function openSettings() {
+    if (!els.settingsDialog) return;
+    const s = state.settings || {};
+    if (els.settingsBaseUrl) els.settingsBaseUrl.value = s.base_url || state.model.base_url || "";
+    if (els.settingsModel) els.settingsModel.value = s.model || state.model.name || "";
+    if (els.settingsApiKey) els.settingsApiKey.value = "";
+    if (els.settingsClearKey) els.settingsClearKey.checked = false;
+    showSettingsError("");
+    refreshSettingsStatus();
+    updateSettingsButtons();
+    if (typeof els.settingsDialog.showModal === "function") {
+      if (!els.settingsDialog.open) els.settingsDialog.showModal();
+    } else {
+      els.settingsDialog.setAttribute("open", "");
+    }
+    if (els.settingsBaseUrl) els.settingsBaseUrl.focus();
+  }
+
+  function closeSettings() {
+    if (!els.settingsDialog) return;
+    if (typeof els.settingsDialog.close === "function") {
+      if (els.settingsDialog.open) els.settingsDialog.close();
+    } else {
+      els.settingsDialog.removeAttribute("open");
+    }
+  }
+
+  async function saveSettings(ev) {
+    if (ev) ev.preventDefault();
+    if (state.settingsSaving) return;
+    if (!state.connected) {
+      showSettingsError("ارتباط با سرور برقرار نیست.");
+      return;
+    }
+    const baseUrl = String(els.settingsBaseUrl ? els.settingsBaseUrl.value : "").trim();
+    const model = String(els.settingsModel ? els.settingsModel.value : "").trim();
+    const apiKey = String(els.settingsApiKey ? els.settingsApiKey.value : "").trim();
+    const clearKey = !!(els.settingsClearKey && els.settingsClearKey.checked);
+    if (!baseUrl) {
+      showSettingsError("آدرس سرویس را وارد کنید.");
+      if (els.settingsBaseUrl) els.settingsBaseUrl.focus();
+      return;
+    }
+    if (!/^https?:\/\/\S+$/i.test(baseUrl)) {
+      showSettingsError("آدرس سرویس باید یک آدرس معتبر با http:// یا https:// باشد.");
+      if (els.settingsBaseUrl) els.settingsBaseUrl.focus();
+      return;
+    }
+    if (!model) {
+      showSettingsError("نام مدل را وارد کنید.");
+      if (els.settingsModel) els.settingsModel.focus();
+      return;
+    }
+    const payload = { base_url: baseUrl, model };
+    if (apiKey) payload.api_key = apiKey;
+    if (clearKey) payload.clear_api_key = true;
+    state.settingsSaving = true;
+    showSettingsError("");
+    updateSettingsButtons();
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "ذخیرهٔ تنظیمات ناموفق بود.");
+      applySettingsEvent(data);
+      if (els.settingsApiKey) els.settingsApiKey.value = "";
+      if (els.settingsClearKey) els.settingsClearKey.checked = false;
+      closeSettings();
+      toast("تنظیمات ذخیره شد.", "good");
+    } catch (err) {
+      showSettingsError(err.message || "ذخیرهٔ تنظیمات ناموفق بود.");
+    } finally {
+      state.settingsSaving = false;
+      updateSettingsButtons();
+      updateComposer();
+    }
   }
 
   function flashMeter() {
@@ -417,6 +752,9 @@
     } else if (state.busy) {
       status.dataset.state = "busy";
       text.textContent = state.pendingPermission ? "در انتظار اجازهٔ شما…" : "ایجنت در حال کار است…";
+    } else if (!state.settings.has_api_key) {
+      status.dataset.state = "warn";
+      text.textContent = "کلید API تنظیم نشده — از تنظیمات وارد کنید";
     } else {
       status.dataset.state = "ready";
       text.textContent = "آماده — خواندن خودکار، تغییرات با اجازهٔ شما";
@@ -434,14 +772,18 @@
 
     els.sendBtn.disabled = !(canSend() && els.promptInput.value.trim().length > 0);
     const blockTools = !editable || state.busy || state.compacting;
+    const blockChats = blockTools || state.chatActionBusy;
     els.compactBtn.disabled = blockTools;
     els.compactBtnLabel.textContent = state.compacting ? "در حال فشرده‌سازی…" : "فشرده‌سازی";
     els.refreshContextBtn.disabled = !editable;
-    els.newChatBtn.disabled = blockTools;
+    els.newChatBtn.disabled = blockChats;
+    if (els.newChatMiniBtn) els.newChatMiniBtn.disabled = blockChats;
+    setChatControlsDisabled(blockChats);
 
     document.querySelectorAll(".suggestion").forEach((btn) => {
       btn.disabled = !canSend();
     });
+    updateSettingsButtons();
     updateStatusLine();
   }
 
@@ -459,8 +801,16 @@
       await compactNow();
       return;
     }
-    if (name === "/new" || name === "/clear") {
+    if (name === "/new") {
+      await createNewChat();
+      return;
+    }
+    if (name === "/clear") {
       await resetSession();
+      return;
+    }
+    if (name === "/settings") {
+      openSettings();
       return;
     }
     if (name === "/exit" || name === "/quit") {
@@ -588,6 +938,7 @@
     const stick = item.kind === "user" || isNearBottom();
     state.timeline.push(item);
     appendItemElement(item, stick);
+    if (item.kind === "user" || item.kind === "assistant") syncActiveChatFromTimeline();
     renderTyping();
   }
 
@@ -813,6 +1164,18 @@
     return "";
   }
 
+  const MAX_TOOL_OUTPUT = 16000;
+
+  function displayOutput(output) {
+    const text = String(output);
+    if (text.length <= MAX_TOOL_OUTPUT) return text;
+    const headLen = Math.floor(MAX_TOOL_OUTPUT * 0.6);
+    const tailLen = Math.floor(MAX_TOOL_OUTPUT * 0.35);
+    const omitted = text.length - headLen - tailLen;
+    const marker = `\n… [${faNum(omitted)} کاراکتر برای نمایش حذف شد] …\n`;
+    return text.slice(0, headLen) + marker + text.slice(-tailLen);
+  }
+
   function toolElement(item) {
     const wrap = div("tool-item");
     wrap.dataset.itemId = item.id;
@@ -849,12 +1212,13 @@
       const details = document.createElement("details");
       details.className = "tool-output-wrap";
       if (item.status === "error" || item.status === "denied") details.open = true;
-      const lines = String(item.output).split("\n").length;
+      const outputText = displayOutput(item.output);
+      const lines = outputText.split("\n").length;
       const summary = document.createElement("summary");
       summary.textContent = `مشاهدهٔ نتیجه (${faNum(lines)} خط)`;
       const pre = document.createElement("pre");
       pre.className = "tool-output";
-      pre.textContent = String(item.output);
+      pre.textContent = outputText;
       details.append(summary, pre);
       card.appendChild(details);
     }
@@ -978,14 +1342,16 @@
   // Tiny safe Markdown renderer (DOM-based, no innerHTML for model text)
   // ------------------------------------------------------------------
 
-  const INLINE_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g;
+  const INLINE_PATTERN = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/.source;
 
   function appendInline(parent, text) {
     const source = String(text ?? "");
+    // A fresh regex per call keeps recursive calls for **bold** from
+    // resetting lastIndex on the outer loop (which froze the page forever).
+    const re = new RegExp(INLINE_PATTERN, "g");
     let last = 0;
     let match;
-    INLINE_RE.lastIndex = 0;
-    while ((match = INLINE_RE.exec(source)) !== null) {
+    while ((match = re.exec(source)) !== null) {
       if (match.index > last) parent.appendChild(document.createTextNode(source.slice(last, match.index)));
       const token = match[0];
       if (token.startsWith("`")) {
@@ -1007,7 +1373,7 @@
           parent.appendChild(document.createTextNode(token));
         }
       }
-      last = INLINE_RE.lastIndex;
+      last = re.lastIndex;
     }
     if (last < source.length) parent.appendChild(document.createTextNode(source.slice(last)));
   }
@@ -1167,6 +1533,8 @@
 
   function renderAll() {
     updateSidebar();
+    renderChatList();
+    refreshSettingsStatus();
     renderChat();
     updateComposer();
   }
@@ -1194,6 +1562,21 @@
       if (e.target === els.helpDialog) closeHelp();
     });
 
+    if (els.settingsBtn) els.settingsBtn.addEventListener("click", openSettings);
+    if (els.closeSettingsBtn) els.closeSettingsBtn.addEventListener("click", closeSettings);
+    if (els.cancelSettingsBtn) els.cancelSettingsBtn.addEventListener("click", closeSettings);
+    if (els.settingsForm) els.settingsForm.addEventListener("submit", saveSettings);
+    if (els.settingsDialog) {
+      els.settingsDialog.addEventListener("click", (e) => {
+        if (e.target === els.settingsDialog) closeSettings();
+      });
+    }
+    if (els.settingsClearKey) {
+      els.settingsClearKey.addEventListener("change", () => {
+        if (els.settingsClearKey.checked && els.settingsApiKey) els.settingsApiKey.value = "";
+      });
+    }
+
     els.menuBtn.addEventListener("click", () => {
       if (els.sidebar.classList.contains("open")) closeSidebar();
       else openSidebar();
@@ -1206,7 +1589,8 @@
 
     els.refreshContextBtn.addEventListener("click", () => refreshContext(true));
     els.compactBtn.addEventListener("click", compactNow);
-    els.newChatBtn.addEventListener("click", resetSession);
+    els.newChatBtn.addEventListener("click", createNewChat);
+    if (els.newChatMiniBtn) els.newChatMiniBtn.addEventListener("click", createNewChat);
 
     els.composer.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -1227,6 +1611,7 @@
 
   initTheme();
   bindEvents();
+  refreshSettingsStatus();
   updateComposer();
   connect();
 })();
