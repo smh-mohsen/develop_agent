@@ -17,8 +17,6 @@
     sideProjectPath: $("sideProjectPath"),
     memoryBadge: $("memoryBadge"),
     prefetchBadge: $("prefetchBadge"),
-    sideModelName: $("sideModelName"),
-    sideBaseUrl: $("sideBaseUrl"),
     ctxTotal: $("ctxTotal"),
     ctxMax: $("ctxMax"),
     ctxPercent: $("ctxPercent"),
@@ -34,8 +32,6 @@
     refreshContextBtn: $("refreshContextBtn"),
     compactBtn: $("compactBtn"),
     compactBtnLabel: $("compactBtnLabel"),
-    allowlistBox: $("allowlistBox"),
-    allowlistList: $("allowlistList"),
     newChatBtn: $("newChatBtn"),
     newChatMiniBtn: $("newChatMiniBtn"),
     chatList: $("chatList"),
@@ -292,11 +288,7 @@
       : "پیش‌بارگذاری خاموش";
     els.prefetchBadge.dataset.state = p.prefetch ? "on" : "off";
 
-    els.sideModelName.textContent = m.name || "—";
     els.topModelName.textContent = m.name || "—";
-    const base = m.base_url || "—";
-    els.sideBaseUrl.textContent = base.replace(/^https?:\/\//, "");
-    els.sideBaseUrl.title = base;
 
     updateContext(state.context);
     updateAllowlist();
@@ -339,10 +331,8 @@
   }
 
   function updateAllowlist() {
-    const list = state.allowlist || [];
-    els.allowlistBox.hidden = list.length === 0;
-    els.allowlistList.textContent = "";
-    list.forEach((entry) => els.allowlistList.appendChild(span("chip", entry)));
+    // The trust-boundary sidebar panel was removed; state stays in sync for
+    // permission handling.
   }
 
   // ------------------------------------------------------------------

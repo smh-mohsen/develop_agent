@@ -554,39 +554,6 @@ svg {
   opacity: 0.65;
 }
 
-.meta-list {
-  margin: 11px 2px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.meta-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-
-.meta-row dt {
-  font-size: 0.7rem;
-  color: var(--forest-muted);
-  flex-shrink: 0;
-}
-
-.meta-row dd {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 0.71rem;
-  color: #e7e1d2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: ltr;
-  text-align: left;
-}
-
 /* context meter */
 
 .status-pill {
@@ -818,85 +785,6 @@ svg {
 
 .btn-soft:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.17);
-}
-
-/* trust */
-
-.trust-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-
-.trust-list li {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.trust-mark {
-  width: 21px;
-  height: 21px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  margin-top: 2px;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-
-.trust-allow {
-  background: rgba(66, 195, 165, 0.17);
-  color: #8fe6d0;
-}
-
-.trust-ask {
-  background: rgba(240, 180, 83, 0.18);
-  color: #ffd28a;
-}
-
-.trust-deny {
-  background: rgba(255, 107, 61, 0.18);
-  color: #ffb39d;
-}
-
-.trust-list b {
-  display: block;
-  font-size: 0.77rem;
-  font-weight: 600;
-  color: #f1ecdf;
-}
-
-.trust-list small {
-  display: block;
-  margin-top: 1px;
-  font-size: 0.66rem;
-  line-height: 1.75;
-  color: var(--forest-muted);
-}
-
-.allowlist-box {
-  margin-top: 12px;
-  padding-top: 11px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.11);
-}
-
-.allowlist-title {
-  font-size: 0.67rem;
-  color: var(--forest-muted);
-  margin-bottom: 6px;
-}
-
-.allowlist-box .chip {
-  background: rgba(255, 107, 61, 0.18);
-  border-color: rgba(255, 107, 61, 0.28);
-  color: #ffd0c0;
-  direction: ltr;
 }
 
 .sidebar-footer {
