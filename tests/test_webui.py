@@ -1,0 +1,662 @@
+import copy
+import http.client
+import json
+import threading
+import time
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import pytest
+
+from mycode import __version__, agent, webui
+
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+
+class FakeFunction:
+    def __init__(self, name, arguments):
+        self.name = name
+        self.arguments = arguments
+
+
+class FakeCall:
+    def __init__(self, name, arguments, call_id):
+        self.id = call_id
+        self.type = "function"
+        self.function = FakeFunction(name, arguments)
+
+
+class FakeMessage:
+    def __init__(self, content=None, tool_calls=None):
+        self.role = "assistant"
+        self.content = content
+        self.tool_calls = tool_calls
+
+    def model_dump(self, exclude_none=False):
+        d = {"role": "assistant", "content": self.content}
+        if self.tool_calls:
+            d["tool_calls"] = [
+                {"id": c.id, "type": "function",
+                 "function": {"name": c.function.name,
+                              "arguments": c.function.arguments}}
+                for c in self.tool_calls
+            ]
+        if exclude_none:
+            d = {k: v for k, v in d.items() if v is not None}
+        return d
+
+
+class FakeCompletions:
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls = []
+
+    def create(self, **kwargs):
+        self.calls.append(copy.deepcopy(kwargs))
+        if not self.script:
+            raise AssertionError("model called more times than the test script allows")
+        return SimpleNamespace(choices=[SimpleNamespace(message=self.script.pop(0))])
+
+
+class FakeClient:
+    def __init__(self, script):
+        self.completions = FakeCompletions(script)
+        self.chat = SimpleNamespace(completions=self.completions)
+
+
+def _call(name, args, call_id):
+    arguments = args if isinstance(args, str) else json.dumps(args)
+    return FakeCall(name, arguments, call_id)
+
+
+def _until(q, predicate, timeout=5):
+    events = []
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise AssertionError(
+                f"timed out waiting for event; got {[e['type'] for e in events]}")
+        event = q.get(timeout=remaining)
+        if event is None:
+            raise AssertionError("event queue closed before expected event")
+        events.append(event)
+        if predicate(event):
+            return events
+
+
+def _wait_for(predicate, timeout=5, message="condition"):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(0.01)
+    raise AssertionError(f"timed out waiting for {message}")
+
+
+@contextmanager
+def _running_server(tmp_path, monkeypatch, **kwargs):
+    monkeypatch.chdir(tmp_path)
+    server, session = webui.create_server(str(tmp_path), host="127.0.0.1",
+                                          port=0, **kwargs)
+    thread = threading.Thread(target=server.serve_forever,
+                              kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    try:
+        yield server, session
+    finally:
+        server.shutdown()
+        session.close()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def _request(server, method, path, body=None, headers=None):
+    port = server.server_address[1]
+    hdrs = dict(headers or {})
+    data = None
+    if body is not None:
+        if isinstance(body, bytes):
+            data = body
+        elif isinstance(body, str):
+            data = body.encode("utf-8")
+        else:
+            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            hdrs.setdefault("Content-Type", "application/json")
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request(method, path, body=data, headers=hdrs)
+        resp = conn.getresponse()
+        raw = resp.read()
+        return resp.status, {k.lower(): v for k, v in resp.getheaders()}, raw
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------------------------------
+# AgentSession
+# --------------------------------------------------------------------------
+
+def test_session_snapshot_first_turn_prefetch_and_timeline(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(webui.llm, "MODEL", "test-model")
+    monkeypatch.setattr(webui.llm, "BASE_URL", "https://example.test/v1")
+    (tmp_path / "AGENTS.md").write_text("# Project instructions (AGENTS.md)\nRULE\n",
+                                        encoding="utf-8")
+    (tmp_path / "utils.py").write_text("x = 1\n", encoding="utf-8")
+    seen = []
+
+    def fake_run_agent(messages, ask_user, on_event=None):
+        seen.append([m.get("content") for m in messages])
+        messages.append({"role": "assistant", "content": "انجام شد"})
+        return "انجام شد"
+
+    monkeypatch.setattr(webui, "run_agent", fake_run_agent)
+    session = webui.AgentSession(str(tmp_path), prefetch=True, prefetch_files=10)
+    try:
+        snap = session.snapshot()
+        assert snap["type"] == "snapshot"
+        assert snap["version"] == __version__
+        assert snap["project"] == {
+            "name": tmp_path.name,
+            "cwd": str(tmp_path),
+            "memory_loaded": True,
+            "prefetch": True,
+            "prefetch_files": 10,
+        }
+        assert snap["model"] == {"name": "test-model",
+                                 "base_url": "https://example.test/v1"}
+        assert snap["allowlist"] == []
+        assert snap["busy"] is False
+        assert snap["timeline"] == []
+        assert snap["pending_permission"] is None
+        ctx = snap["context"]
+        assert ctx["window"] == webui.CONTEXT_WINDOW
+        assert ctx["compact_at"] == webui.COMPACT_AT
+        assert ctx["total"] == ctx["system"] + ctx["conversation"]
+        assert ctx["messages"] == 0
+
+        q = session.subscribe()
+        first = q.get(timeout=2)
+        assert first["type"] == "snapshot"
+        assert first["timeline"] == []
+
+        session.start_turn("سلام")
+        events = _until(q, lambda e: e["type"] == "turn_done")
+        types = [e["type"] for e in events]
+        assert types == ["item", "turn_start", "item", "context", "turn_done"]
+        user_item = events[0]["item"]
+        assert user_item["kind"] == "user"
+        assert user_item["content"] == "سلام"
+        assert user_item["prefetched"] is True
+        assistant_item = events[2]["item"]
+        assert assistant_item["kind"] == "assistant"
+        assert assistant_item["content"] == "انجام شد"
+        assert assistant_item["tone"] == "normal"
+
+        first_contents = seen[0]
+        assert first_contents[1].startswith("# Project files")
+        assert "utils.py" in first_contents[1]
+        assert first_contents[1].endswith("# User request\nسلام")
+        done_snap = session.snapshot()
+        assert done_snap["busy"] is False
+        assert [it["kind"] for it in done_snap["timeline"]] == ["user", "assistant"]
+        assert done_snap["context"]["messages"] == 2
+
+        session.start_turn("دوم")
+        _until(q, lambda e: e["type"] == "turn_done")
+        assert seen[1][-1] == "دوم"
+        assert "# Project files" not in seen[1][-1]
+        snap2 = session.snapshot()
+        assert snap2["timeline"][-2]["content"] == "دوم"
+        assert snap2["timeline"][-2]["prefetched"] is False
+        assert snap2["context"]["messages"] == 4
+
+        with pytest.raises(ValueError):
+            session.start_turn("   ")
+        assert session.snapshot()["busy"] is False
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize(
+    "decision, expected_status, expected_output",
+    [
+        ("yes", "done", "edited utils.py"),
+        ("always", "done", "edited utils.py"),
+        ("no", "denied", "<tool_error>the user denied this action</tool_error>"),
+    ],
+)
+def test_session_permission_flow_and_busy_guards(tmp_path, monkeypatch, decision,
+                                                 expected_status, expected_output):
+    monkeypatch.chdir(tmp_path)
+    choices = []
+    args = {"path": "utils.py", "old_string": "a", "new_string": "b"}
+
+    def fake_run_agent(messages, ask_user, on_event=None):
+        on_event("tool_call", {"call_id": "c1", "name": "edit_file", "args": args,
+                               "reason": "رفع باگ", "decision": "ask"})
+        choice = ask_user("edit_file", args, "editing files asks first")
+        choices.append(choice)
+        if choice == "no":
+            content = "<tool_error>the user denied this action</tool_error>"
+        else:
+            content = "edited utils.py"
+        on_event("tool_result", {"call_id": "c1", "content": content})
+        return "تمام"
+
+    monkeypatch.setattr(webui, "run_agent", fake_run_agent)
+    session = webui.AgentSession(str(tmp_path), prefetch=False)
+    try:
+        q = session.subscribe()
+        q.get(timeout=2)  # snapshot
+
+        session.start_turn("فایل را ویرایش کن")
+        events = _until(q, lambda e: e["type"] == "permission_request")
+        assert [e["type"] for e in events] == [
+            "item", "turn_start", "item", "item_update", "permission_request"]
+
+        tool_item = events[2]["item"]
+        assert tool_item["kind"] == "tool"
+        assert tool_item["name"] == "edit_file"
+        assert tool_item["args"] == args
+        assert tool_item["decision"] == "ask"
+        assert tool_item["status"] == "running"
+        assert tool_item["output"] is None
+
+        perm = events[-1]["permission"]
+        assert perm["tool"] == "edit_file"
+        assert perm["args"] == args
+        assert perm["item_id"] == tool_item["id"]
+        assert events[3]["patch"] == {"status": "waiting",
+                                      "permission_id": perm["id"]}
+
+        snap = session.snapshot()
+        assert snap["busy"] is True
+        assert snap["pending_permission"]["id"] == perm["id"]
+        with pytest.raises(webui.SessionBusy):
+            session.start_turn("دوم")
+        with pytest.raises(webui.SessionBusy):
+            session.compact_now()
+        with pytest.raises(webui.SessionBusy):
+            session.reset()
+        assert session.resolve_permission(perm["id"], "maybe") is False
+
+        assert session.resolve_permission(perm["id"], decision) is True
+        assert session.resolve_permission(perm["id"], decision) is False
+
+        rest = _until(q, lambda e: e["type"] == "turn_done")
+        resolved = next(e for e in rest if e["type"] == "permission_resolved")
+        assert resolved["id"] == perm["id"]
+        assert resolved["decision"] == decision
+        assert resolved["item_id"] == tool_item["id"]
+        assert resolved["patch"]["permission_id"] is None
+        assert resolved["patch"]["status"] == (
+            "denied" if decision == "no" else "running")
+        assert choices == [decision]
+
+        done = session.snapshot()
+        assert done["busy"] is False
+        assert done["pending_permission"] is None
+        tool = next(it for it in done["timeline"] if it["kind"] == "tool")
+        assert tool["status"] == expected_status
+        assert tool["output"] == expected_output
+        assert tool["permission_id"] is None
+        assert done["timeline"][-1]["content"] == "تمام"
+    finally:
+        session.close()
+
+
+def test_session_with_real_run_agent_emits_tool_activity(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "hello.txt").write_text("hello from file\n", encoding="utf-8")
+    fake = FakeClient([
+        FakeMessage(tool_calls=[_call("read_file", {"path": "hello.txt"}, "c1")]),
+        FakeMessage(content="done"),
+    ])
+    monkeypatch.setattr(agent, "client", fake)
+    session = webui.AgentSession(str(tmp_path), prefetch=False)
+    try:
+        q = session.subscribe()
+        q.get(timeout=2)  # snapshot
+        session.start_turn("فایل را بخوان")
+        events = _until(q, lambda e: e["type"] == "turn_done")
+        types = [e["type"] for e in events]
+        assert types == [
+            "item", "turn_start", "item", "item_update", "allowlist",
+            "item", "context", "turn_done",
+        ]
+        tool_call_item = events[2]["item"]
+        assert tool_call_item["kind"] == "tool"
+        assert tool_call_item["name"] == "read_file"
+        assert tool_call_item["decision"] == "allow"
+        assert tool_call_item["status"] == "running"
+        call_update = events[3]
+        assert call_update["id"] == tool_call_item["id"]
+        assert call_update["patch"]["status"] == "done"
+        assert "hello from file" in call_update["patch"]["output"]
+        assert events[4]["allowlist"] == []
+        assert events[5]["item"]["content"] == "done"
+
+        snap = session.snapshot()
+        assert [it["kind"] for it in snap["timeline"]] == ["user", "tool", "assistant"]
+        tool = snap["timeline"][1]
+        assert tool["status"] == "done"
+        assert tool["output"] == call_update["patch"]["output"]
+        assert snap["busy"] is False
+    finally:
+        session.close()
+
+
+def test_session_compact_success_short_failure_and_reset(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    session = webui.AgentSession(str(tmp_path), prefetch=False)
+    try:
+        session.messages.extend([
+            {"role": "user", "content": "old request " * 100},
+            {"role": "assistant", "content": "old answer " * 100},
+            {"role": "user", "content": "recent question"},
+            {"role": "assistant", "content": "recent answer"},
+        ])
+        q = session.subscribe()
+        q.get(timeout=2)  # snapshot
+        before_total = session.context_info()["total"]
+
+        monkeypatch.setattr(
+            webui, "compact",
+            lambda msgs: [msgs[0], {"role": "user", "content": "[summary]"},
+                          *msgs[-2:]])
+        result = session.compact_now()
+        events = _until(q, lambda e: e["type"] == "turn_done")
+        assert result["compacted"] is True
+        assert result["context"]["total"] < before_total
+        assert events[0]["type"] == "turn_start"
+        note = next(e["item"] for e in events if e["type"] == "item")
+        assert note["kind"] == "note" and note["tone"] == "good"
+        assert "فشرده شد" in note["content"]
+        assert events[-1]["compacted"] is True
+        assert session.messages[1] == {"role": "user", "content": "[summary]"}
+        assert session.messages[-1]["content"] == "recent answer"
+        assert session.snapshot()["busy"] is False
+
+        before_short = list(session.messages)
+        monkeypatch.setattr(webui, "compact", lambda msgs: msgs)
+        result = session.compact_now()
+        events = _until(q, lambda e: e["type"] == "turn_done")
+        assert result["compacted"] is False
+        assert session.messages == before_short
+        note = next(e["item"] for e in events if e["type"] == "item")
+        assert note["tone"] == "info"
+        assert "کوتاه است" in note["content"]
+
+        def boom(msgs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(webui, "compact", boom)
+        before_error = session.snapshot()["context"]["total"]
+        with pytest.raises(RuntimeError, match="boom"):
+            session.compact_now()
+        events = _until(q, lambda e: e["type"] == "turn_error")
+        assert [e["type"] for e in events] == ["turn_start", "turn_error"]
+        assert events[-1]["message"] == "فشرده‌سازی ناموفق بود: RuntimeError: boom"
+        assert session.snapshot()["busy"] is False
+        assert session.snapshot()["context"]["total"] == before_error
+        assert session.messages == before_short
+
+        agent.ALLOWLIST.add("write_file")
+        session.reset()
+        reset_events = _until(q, lambda e: e["type"] == "snapshot")
+        snap = reset_events[-1]
+        assert snap["timeline"] == []
+        assert snap["allowlist"] == []
+        assert snap["busy"] is False
+        assert snap["pending_permission"] is None
+        assert snap["context"]["messages"] == 0
+        assert agent.ALLOWLIST == set()
+        assert len(session.messages) == 1
+        assert session.first_turn is True
+    finally:
+        session.close()
+
+
+# --------------------------------------------------------------------------
+# HTTP + SSE bridge
+# --------------------------------------------------------------------------
+
+def test_web_server_refuses_a_port_already_in_use(tmp_path, monkeypatch):
+    with _running_server(tmp_path, monkeypatch, prefetch=False) as (server, session):
+        port = server.server_address[1]
+        with pytest.raises(OSError):
+            webui.create_server(str(tmp_path), host="127.0.0.1", port=port,
+                                prefetch=False)
+
+
+def test_http_static_state_and_error_responses(tmp_path, monkeypatch):
+    with _running_server(tmp_path, monkeypatch, prefetch=False) as (server, session):
+        status, headers, body = _request(server, "GET", "/")
+        assert status == 200
+        assert "text/html" in headers["content-type"]
+        assert "default-src 'self'" in headers["content-security-policy"]
+        assert headers["x-content-type-options"] == "nosniff"
+        html = body.decode("utf-8")
+        assert 'dir="rtl"' in html
+        assert "/static/app.js" in html
+
+        status, headers, body = _request(server, "GET", "/static/app.css")
+        assert status == 200
+        assert "text/css" in headers["content-type"]
+        css = body.decode("utf-8")
+        assert "@font-face" in css and "Vazirmatn" in css
+
+        status, headers, body = _request(server, "GET", "/static/app.js")
+        assert status == 200
+        assert "javascript" in headers["content-type"]
+        assert '/api/events' in body.decode("utf-8")
+
+        status, headers, body = _request(
+            server, "GET", "/fonts/Vazirmatn-Variable.woff2")
+        assert status == 200
+        assert headers["content-type"] == "font/woff2"
+        assert body[:4] == b"wOF2"
+
+        status, _, body = _request(server, "GET", "/static/..%2fwebui.py")
+        assert status == 404
+        assert json.loads(body)["error"] == "not_found"
+
+        status, _, body = _request(server, "GET", "/fonts/..%2f..%2fwebui.py")
+        assert status == 404
+
+        status, _, body = _request(server, "GET", "/favicon.ico")
+        assert status == 204 and body == b""
+
+        status, _, body = _request(server, "GET", "/api/state")
+        assert status == 200
+        snap = json.loads(body)
+        assert snap["type"] == "snapshot"
+        assert snap["project"]["prefetch"] is False
+        assert snap["timeline"] == []
+
+        status, _, body = _request(server, "GET", "/api/context")
+        assert status == 200
+        ctx = json.loads(body)["context"]
+        assert ctx["window"] == webui.CONTEXT_WINDOW
+        assert ctx["messages"] == 0
+
+        status, _, body = _request(server, "GET", "/nope")
+        assert status == 404
+        assert json.loads(body)["error"] == "not_found"
+
+
+def test_sse_stream_snapshot_and_turn_events(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        webui, "run_agent",
+        lambda messages, ask_user, on_event=None: "سلام از سرور")
+    with _running_server(tmp_path, monkeypatch, prefetch=False) as (server, session):
+        conn = http.client.HTTPConnection(
+            "127.0.0.1", server.server_address[1], timeout=5)
+        try:
+            conn.request("GET", "/api/events")
+            resp = conn.getresponse()
+            assert resp.status == 200
+            assert "text/event-stream" in resp.getheader("Content-Type").lower()
+            assert resp.getheader("Cache-Control") == "no-cache, no-transform"
+
+            def read_event():
+                while True:
+                    line = resp.readline()
+                    if not line:
+                        raise AssertionError("SSE stream closed unexpectedly")
+                    text = line.decode("utf-8").rstrip("\r\n")
+                    if text.startswith(":") or not text:
+                        continue
+                    if text.startswith("data: "):
+                        return json.loads(text[6:])
+
+            snap = read_event()
+            assert snap["type"] == "snapshot"
+            assert snap["timeline"] == []
+
+            session.start_turn("سلام")
+            events = []
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                event = read_event()
+                events.append(event)
+                if event["type"] == "turn_done":
+                    break
+            assert events[-1]["type"] == "turn_done"
+            assert [e["type"] for e in events] == [
+                "item", "turn_start", "item", "context", "turn_done"]
+            assert events[0]["item"]["content"] == "سلام"
+            assert events[2]["item"]["content"] == "سلام از سرور"
+        finally:
+            conn.close()
+
+
+def test_http_chat_busy_permission_compact_reset_and_origin(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    release = threading.Event()
+    args = {"path": "a.txt", "content": "hi"}
+
+    def fake_run_agent(messages, ask_user, on_event=None):
+        on_event("tool_call", {"call_id": "c1", "name": "write_file",
+                               "args": args, "reason": "create",
+                               "decision": "ask"})
+        choice = ask_user("write_file", args, "writing files asks first")
+        if choice == "no":
+            content = "<tool_error>the user denied this action</tool_error>"
+        else:
+            content = "created a.txt (2 chars)"
+        on_event("tool_result", {"call_id": "c1", "content": content})
+        release.wait(5)
+        return "انجام شد"
+
+    monkeypatch.setattr(webui, "run_agent", fake_run_agent)
+    try:
+        with _running_server(tmp_path, monkeypatch, prefetch=False) as (server, session):
+            status, _, body = _request(
+                server, "POST", "/api/chat", {"text": "سلام"},
+                headers={"Origin": "http://evil.example"})
+            assert status == 403
+            assert json.loads(body)["error"] == "bad_origin"
+
+            status, _, body = _request(
+                server, "POST", "/api/chat", body="text=hi",
+                headers={"Content-Type": "text/plain"})
+            assert status == 400
+            assert json.loads(body)["error"] == "bad_request"
+
+            status, _, body = _request(
+                server, "POST", "/api/chat", body="{oops",
+                headers={"Content-Type": "application/json"})
+            assert status == 400
+            assert json.loads(body)["error"] == "bad_request"
+
+            status, _, body = _request(server, "POST", "/api/chat", {})
+            assert status == 400
+            assert json.loads(body)["error"] == "empty_message"
+            assert session.snapshot()["busy"] is False
+
+            status, _, body = _request(
+                server, "POST", "/api/chat", {"text": "یک فایل بساز"})
+            assert status == 202
+            assert json.loads(body) == {"ok": True}
+
+            pending = _wait_for(
+                lambda: session.snapshot()["pending_permission"],
+                message="pending permission")
+            assert pending["tool"] == "write_file"
+            assert pending["args"] == args
+
+            status, _, body = _request(
+                server, "POST", "/api/chat", {"text": "دوم"})
+            assert status == 409
+            assert json.loads(body)["error"] == "busy"
+
+            status, _, body = _request(server, "POST", "/api/compact", {})
+            assert status == 409
+            status, _, body = _request(server, "POST", "/api/reset", {})
+            assert status == 409
+
+            status, _, body = _request(
+                server, "POST", "/api/permission",
+                {"id": pending["id"], "decision": "maybe"})
+            assert status == 400
+
+            status, _, body = _request(
+                server, "POST", "/api/permission",
+                {"id": "not-a-permission", "decision": "yes"})
+            assert status == 409
+            assert json.loads(body)["error"] == "no_such_permission"
+
+            status, _, body = _request(
+                server, "POST", "/api/permission",
+                {"id": pending["id"], "decision": "no"})
+            assert status == 200
+            assert json.loads(body) == {"ok": True}
+
+            release.set()
+            _wait_for(lambda: not session.snapshot()["busy"],
+                      message="turn completion")
+            snap = session.snapshot()
+            tool = next(it for it in snap["timeline"] if it["kind"] == "tool")
+            assert tool["status"] == "denied"
+            assert snap["timeline"][-1]["content"] == "انجام شد"
+
+            status, _, body = _request(server, "POST", "/api/compact", {})
+            assert status == 200
+            payload = json.loads(body)
+            assert payload["ok"] is True and payload["compacted"] is False
+
+            monkeypatch.setattr(
+                webui, "compact",
+                lambda msgs: [msgs[0], {"role": "user", "content": "[summary]"}, *msgs[-2:]])
+            status, _, body = _request(server, "POST", "/api/compact", {})
+            assert status == 200
+            payload = json.loads(body)
+            assert payload["compacted"] is True
+            assert session.snapshot()["busy"] is False
+
+            def boom(msgs):
+                raise RuntimeError("boom")
+
+            monkeypatch.setattr(webui, "compact", boom)
+            status, _, body = _request(server, "POST", "/api/compact", {})
+            assert status == 502
+            payload = json.loads(body)
+            assert payload["error"] == "compact_failed"
+            assert payload["message"] == "فشرده‌سازی ناموفق بود: RuntimeError: boom"
+            assert session.snapshot()["busy"] is False
+
+            status, _, body = _request(server, "POST", "/api/reset", {})
+            assert status == 200
+            snap = session.snapshot()
+            assert snap["timeline"] == []
+            assert snap["pending_permission"] is None
+            assert snap["allowlist"] == []
+    finally:
+        release.set()

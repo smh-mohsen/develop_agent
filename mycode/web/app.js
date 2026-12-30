@@ -1,0 +1,1232 @@
+/* mycode local Web UI — no dependencies, no build step. */
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const nf = new Intl.NumberFormat("fa-IR");
+  const faNum = (n) => nf.format(Number(n) || 0);
+  const faDigits = (s) => String(s ?? "").replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+  const reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+  const els = {
+    sidebar: $("sidebar"),
+    sidebarScrim: $("sidebarScrim"),
+    menuBtn: $("menuBtn"),
+    versionText: $("versionText"),
+    sideProjectName: $("sideProjectName"),
+    sideProjectPath: $("sideProjectPath"),
+    memoryBadge: $("memoryBadge"),
+    prefetchBadge: $("prefetchBadge"),
+    sideModelName: $("sideModelName"),
+    sideBaseUrl: $("sideBaseUrl"),
+    ctxTotal: $("ctxTotal"),
+    ctxMax: $("ctxMax"),
+    ctxPercent: $("ctxPercent"),
+    ctxStatus: $("ctxStatus"),
+    contextMeter: $("contextMeter"),
+    meterSystem: $("meterSystem"),
+    meterConversation: $("meterConversation"),
+    meterMarker: $("meterMarker"),
+    ctxSystem: $("ctxSystem"),
+    ctxConversation: $("ctxConversation"),
+    ctxMessages: $("ctxMessages"),
+    ctxThreshold: $("ctxThreshold"),
+    refreshContextBtn: $("refreshContextBtn"),
+    compactBtn: $("compactBtn"),
+    compactBtnLabel: $("compactBtnLabel"),
+    allowlistBox: $("allowlistBox"),
+    allowlistList: $("allowlistList"),
+    newChatBtn: $("newChatBtn"),
+    topProjectName: $("topProjectName"),
+    topModelName: $("topModelName"),
+    connBadge: $("connBadge"),
+    connText: $("connText"),
+    helpBtn: $("helpBtn"),
+    themeBtn: $("themeBtn"),
+    chat: $("chat"),
+    chatInner: $("chatInner"),
+    composer: $("composer"),
+    promptInput: $("promptInput"),
+    sendBtn: $("sendBtn"),
+    composerStatus: $("composerStatus"),
+    composerStatusText: $("composerStatusText"),
+    toastRegion: $("toastRegion"),
+    helpDialog: $("helpDialog"),
+    closeHelpBtn: $("closeHelpBtn"),
+  };
+
+  const state = {
+    connected: false,
+    booted: false,
+    busy: false,
+    submitting: false,
+    compacting: false,
+    version: "",
+    project: { name: "mycode", cwd: "", memory_loaded: false, prefetch: true, prefetch_files: 40 },
+    model: { name: "", base_url: "" },
+    allowlist: [],
+    timeline: [],
+    pendingPermission: null,
+    context: { system: 0, conversation: 0, total: 0, messages: 0, window: 128000, compact_at: 100000 },
+  };
+
+  let typingEl = null;
+
+  // ------------------------------------------------------------------
+  // Small DOM helpers
+  // ------------------------------------------------------------------
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  const div = (className, text) => el("div", className, text);
+  const span = (className, text) => el("span", className, text);
+
+  function toast(message, tone = "info", duration = 3800) {
+    const last = els.toastRegion.lastElementChild;
+    if (last && !last.classList.contains("is-leaving")
+        && last.textContent === message && last.dataset.tone === tone) {
+      return;
+    }
+    const node = div("toast", message);
+    node.dataset.tone = tone;
+    node.setAttribute("role", tone === "error" ? "alert" : "status");
+    els.toastRegion.appendChild(node);
+    while (els.toastRegion.children.length > 3) {
+      els.toastRegion.firstElementChild.remove();
+    }
+    window.setTimeout(() => {
+      node.classList.add("is-leaving");
+      window.setTimeout(() => node.remove(), 220);
+    }, duration);
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    if (!ok) throw new Error("copy failed");
+  }
+
+  // ------------------------------------------------------------------
+  // Theme
+  // ------------------------------------------------------------------
+
+  function initTheme() {
+    let saved = null;
+    try { saved = localStorage.getItem("mycode-theme"); } catch (_) { /* ignore */ }
+    const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.dataset.theme = saved || (prefersDark ? "dark" : "light");
+  }
+
+  function toggleTheme() {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("mycode-theme", next); } catch (_) { /* ignore */ }
+  }
+
+  // ------------------------------------------------------------------
+  // Connection + SSE
+  // ------------------------------------------------------------------
+
+  function setConnection(status) {
+    state.connected = status === "online";
+    els.connBadge.dataset.state = status;
+    els.connText.textContent = status === "online" ? "متصل" : status === "connecting" ? "در حال اتصال" : "قطع — تلاش مجدد";
+    updateComposer();
+  }
+
+  function connect() {
+    setConnection("connecting");
+    const es = new EventSource("/api/events");
+    es.onmessage = (event) => {
+      let data;
+      try { data = JSON.parse(event.data); } catch (_) { return; }
+      if (!state.connected) setConnection("online");
+      handleEvent(data);
+    };
+    es.onerror = () => {
+      if (state.connected || els.connBadge.dataset.state !== "offline") {
+        setConnection("offline");
+      }
+    };
+  }
+
+  function handleEvent(ev) {
+    switch (ev.type) {
+      case "snapshot":
+        applySnapshot(ev);
+        break;
+      case "item":
+        addTimelineItem(ev.item);
+        break;
+      case "item_update":
+        patchItem(ev.id, ev.patch || {});
+        renderTyping();
+        break;
+      case "permission_request":
+        onPermissionRequest(ev.permission);
+        break;
+      case "permission_resolved":
+        onPermissionResolved(ev);
+        break;
+      case "turn_start":
+        state.busy = true;
+        updateComposer();
+        renderTyping();
+        break;
+      case "turn_done":
+        state.busy = false;
+        if (ev.context) updateContext(ev.context);
+        if (ev.allowlist) applyAllowlist(ev.allowlist);
+        updateComposer();
+        renderTyping();
+        break;
+      case "turn_error":
+        state.busy = false;
+        if (ev.context) updateContext(ev.context);
+        updateComposer();
+        renderTyping();
+        if (ev.message) toast(ev.message, "error", 5000);
+        break;
+      case "context":
+        if (ev.context) updateContext(ev.context);
+        break;
+      case "allowlist":
+        applyAllowlist(ev.allowlist);
+        break;
+      default:
+        break;
+    }
+  }
+
+  function applySnapshot(snap) {
+    state.booted = true;
+    state.version = snap.version || state.version;
+    state.project = snap.project || state.project;
+    state.model = snap.model || state.model;
+    state.allowlist = Array.isArray(snap.allowlist) ? snap.allowlist : [];
+    state.busy = !!snap.busy;
+    state.timeline = Array.isArray(snap.timeline) ? snap.timeline : [];
+    state.pendingPermission = snap.pending_permission || null;
+    state.context = snap.context || state.context;
+    state.submitting = false;
+    state.compacting = false;
+    state.connected = true;
+    els.connBadge.dataset.state = "online";
+    els.connText.textContent = "متصل";
+    renderAll();
+    requestAnimationFrame(() => scrollToBottom(false));
+  }
+
+  // ------------------------------------------------------------------
+  // Sidebar
+  // ------------------------------------------------------------------
+
+  function updateSidebar() {
+    const p = state.project || {};
+    const m = state.model || {};
+    if (state.version) els.versionText.textContent = faDigits(state.version);
+    els.sideProjectName.textContent = p.name || "mycode";
+    els.topProjectName.textContent = p.name || "mycode";
+    els.sideProjectPath.textContent = p.cwd || "—";
+    els.sideProjectPath.title = p.cwd || "";
+
+    els.memoryBadge.textContent = p.memory_loaded ? "AGENTS.md فعال" : "بدون AGENTS.md";
+    els.memoryBadge.dataset.state = p.memory_loaded ? "loaded" : "missing";
+    els.prefetchBadge.textContent = p.prefetch
+      ? `پیش‌بارگذاری ${faNum(p.prefetch_files || 0)} فایل`
+      : "پیش‌بارگذاری خاموش";
+    els.prefetchBadge.dataset.state = p.prefetch ? "on" : "off";
+
+    els.sideModelName.textContent = m.name || "—";
+    els.topModelName.textContent = m.name || "—";
+    const base = m.base_url || "—";
+    els.sideBaseUrl.textContent = base.replace(/^https?:\/\//, "");
+    els.sideBaseUrl.title = base;
+
+    updateContext(state.context);
+    updateAllowlist();
+  }
+
+  function updateContext(ctx) {
+    if (!ctx) return;
+    state.context = ctx;
+    const windowSize = Number(ctx.window) || 128000;
+    const total = Number(ctx.total) || 0;
+    const compactAt = Number(ctx.compact_at) || 0;
+    const clamp = (v) => Math.max(0, Math.min(100, v));
+    const sysPct = clamp((100 * (Number(ctx.system) || 0)) / windowSize);
+    const convPct = clamp((100 * (Number(ctx.conversation) || 0)) / windowSize);
+    const pct = (100 * total) / windowSize;
+
+    els.ctxTotal.textContent = faNum(total);
+    els.ctxMax.textContent = faNum(windowSize);
+    els.ctxPercent.textContent = `${faNum(Math.round(pct))}٪`;
+    els.meterSystem.style.width = `${sysPct}%`;
+    els.meterConversation.style.width = `${convPct}%`;
+    els.meterMarker.style.setProperty("inset-inline-start", `${clamp((100 * compactAt) / windowSize)}%`);
+    els.ctxSystem.textContent = faNum(ctx.system || 0);
+    els.ctxConversation.textContent = faNum(ctx.conversation || 0);
+    els.ctxMessages.textContent = `${faNum(ctx.messages || 0)} پیام`;
+    els.ctxThreshold.textContent = `فشرده‌سازی خودکار در ${faNum(compactAt)}`;
+
+    const near = compactAt > 0 && total >= compactAt;
+    els.ctxStatus.dataset.state = near ? "warn" : "ok";
+    els.ctxStatus.textContent = near ? "نیاز به فشرده‌سازی" : "پایدار";
+    els.contextMeter.setAttribute(
+      "aria-label",
+      `مصرف ${faNum(total)} از ${faNum(windowSize)} توکن، ${faNum(Math.round(pct))} درصد`
+    );
+  }
+
+  function applyAllowlist(list) {
+    state.allowlist = Array.isArray(list) ? list : [];
+    updateAllowlist();
+  }
+
+  function updateAllowlist() {
+    const list = state.allowlist || [];
+    els.allowlistBox.hidden = list.length === 0;
+    els.allowlistList.textContent = "";
+    list.forEach((entry) => els.allowlistList.appendChild(span("chip", entry)));
+  }
+
+  function flashMeter() {
+    if (typeof els.contextMeter.animate !== "function" || reduceMotion) return;
+    els.contextMeter.animate(
+      [{ filter: "brightness(1.7)" }, { filter: "brightness(1)" }],
+      { duration: 480, easing: "ease-out" }
+    );
+  }
+
+  async function refreshContext(showToast) {
+    try {
+      const res = await fetch("/api/context", { headers: { Accept: "application/json" } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "به‌روزرسانی بودجه ناموفق بود.");
+      updateContext(data.context);
+      flashMeter();
+      if (showToast) {
+        const c = data.context;
+        const pct = c.window ? Math.round((100 * c.total) / c.window) : 0;
+        toast(`زمینه: ${faNum(c.total)} از ${faNum(c.window)} توکن (${faNum(pct)}٪)`, "info");
+      }
+    } catch (err) {
+      if (showToast) toast(err.message || "به‌روزرسانی بودجه ناموفق بود.", "error");
+    }
+  }
+
+  async function compactNow() {
+    if (state.busy || state.compacting) {
+      toast("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.", "info");
+      return;
+    }
+    if (!state.connected) {
+      toast("ارتباط با سرور برقرار نیست.", "error");
+      return;
+    }
+    state.compacting = true;
+    updateComposer();
+    try {
+      const res = await fetch("/api/compact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "فشرده‌سازی ناموفق بود.");
+      if (data.context) updateContext(data.context);
+      toast(
+        data.compacted ? "تاریخچه فشرده شد." : "تاریخچه برای فشرده‌سازی کوتاه است.",
+        data.compacted ? "good" : "info"
+      );
+    } catch (err) {
+      toast(err.message || "فشرده‌سازی ناموفق بود.", "error");
+    } finally {
+      state.compacting = false;
+      updateComposer();
+      renderTyping();
+    }
+  }
+
+  async function resetSession() {
+    if (state.busy || state.compacting) {
+      toast("تا پایان کار فعلی صبر کنید.", "info");
+      return;
+    }
+    if (!state.connected) {
+      toast("ارتباط با سرور برقرار نیست.", "error");
+      return;
+    }
+    try {
+      const res = await fetch("/api/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "شروع گفتگوی جدید ناموفق بود.");
+      closeSidebar();
+      els.promptInput.focus();
+    } catch (err) {
+      toast(err.message || "خطا در شروع گفتگوی جدید.", "error");
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Composer + commands
+  // ------------------------------------------------------------------
+
+  function canSend() {
+    return state.connected && state.booted && !state.busy && !state.submitting && !state.compacting;
+  }
+
+  function autoResize() {
+    const ta = els.promptInput;
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(ta.scrollHeight, 180)}px`;
+  }
+
+  function updateStatusLine() {
+    const status = els.composerStatus;
+    const text = els.composerStatusText;
+    if (!state.connected) {
+      status.dataset.state = "offline";
+      text.textContent = "ارتباط با سرور قطع شد؛ در حال تلاش مجدد…";
+    } else if (!state.booted) {
+      status.dataset.state = "busy";
+      text.textContent = "در حال اتصال…";
+    } else if (state.compacting) {
+      status.dataset.state = "busy";
+      text.textContent = "در حال فشرده‌سازی تاریخچه…";
+    } else if (state.busy) {
+      status.dataset.state = "busy";
+      text.textContent = state.pendingPermission ? "در انتظار اجازهٔ شما…" : "ایجنت در حال کار است…";
+    } else {
+      status.dataset.state = "ready";
+      text.textContent = "آماده — خواندن خودکار، تغییرات با اجازهٔ شما";
+    }
+  }
+
+  function updateComposer() {
+    const editable = state.connected && state.booted;
+    els.promptInput.disabled = !editable;
+    els.promptInput.placeholder = !editable
+      ? "ارتباط با سرور برقرار نیست…"
+      : state.busy
+        ? "ایجنت در حال کار است… می‌توانید پیام بعدی را بنویسید"
+        : "چه کاری برایتان انجام دهم؟ مثلاً: باگ utils.py را پیدا و رفع کن…";
+
+    els.sendBtn.disabled = !(canSend() && els.promptInput.value.trim().length > 0);
+    const blockTools = !editable || state.busy || state.compacting;
+    els.compactBtn.disabled = blockTools;
+    els.compactBtnLabel.textContent = state.compacting ? "در حال فشرده‌سازی…" : "فشرده‌سازی";
+    els.refreshContextBtn.disabled = !editable;
+    els.newChatBtn.disabled = blockTools;
+
+    document.querySelectorAll(".suggestion").forEach((btn) => {
+      btn.disabled = !canSend();
+    });
+    updateStatusLine();
+  }
+
+  async function handleSlashCommand(text) {
+    const name = text.split(/\s+/)[0].toLowerCase();
+    if (name === "/help") {
+      openHelp();
+      return;
+    }
+    if (name === "/context") {
+      await refreshContext(true);
+      return;
+    }
+    if (name === "/compact") {
+      await compactNow();
+      return;
+    }
+    if (name === "/new" || name === "/clear") {
+      await resetSession();
+      return;
+    }
+    if (name === "/exit" || name === "/quit") {
+      toast("برای بستن Web UI، در ترمینال Ctrl+C بزنید.", "info");
+      return;
+    }
+    toast(`دستور ناشناخته: ${name} — /help را امتحان کنید.`, "error");
+  }
+
+  async function submitPrompt() {
+    const text = els.promptInput.value.trim();
+    if (!text || !canSend()) return;
+
+    if (text.startsWith("/")) {
+      els.promptInput.value = "";
+      autoResize();
+      await handleSlashCommand(text);
+      updateComposer();
+      if (canSend()) els.promptInput.focus();
+      return;
+    }
+
+    state.submitting = true;
+    updateComposer();
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "ارسال پیام ناموفق بود.");
+      els.promptInput.value = "";
+      autoResize();
+      scrollToBottom(true);
+    } catch (err) {
+      toast(err.message || "ارتباط با سرور برقرار نشد.", "error");
+    } finally {
+      state.submitting = false;
+      updateComposer();
+      renderTyping();
+      if (canSend()) els.promptInput.focus();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Chat scaffolding
+  // ------------------------------------------------------------------
+
+  function isNearBottom() {
+    const c = els.chat;
+    return c.scrollHeight - c.scrollTop - c.clientHeight < 140;
+  }
+
+  function scrollToBottom(smooth) {
+    requestAnimationFrame(() => {
+      const top = els.chat.scrollHeight;
+      if (smooth && !reduceMotion) {
+        els.chat.scrollTo({ top, behavior: "smooth" });
+      } else {
+        els.chat.scrollTop = top;
+      }
+    });
+  }
+
+  function renderChat() {
+    els.chatInner.textContent = "";
+    typingEl = null;
+
+    if (!state.booted) {
+      els.chatInner.appendChild(div("boot-note", "در حال اتصال به کارگاه…"));
+      return;
+    }
+
+    if (state.timeline.length === 0 && !state.pendingPermission && !state.busy) {
+      els.chatInner.appendChild(renderEmptyState());
+      renderTyping();
+      return;
+    }
+
+    state.timeline.forEach((item) => els.chatInner.appendChild(itemElement(item)));
+
+    if (state.pendingPermission) {
+      const hasTool = state.timeline.some((it) => it.id === state.pendingPermission.item_id);
+      if (!hasTool) els.chatInner.appendChild(standalonePermissionElement(state.pendingPermission));
+    }
+    renderTyping();
+  }
+
+  function renderTyping() {
+    if (typingEl) {
+      typingEl.remove();
+      typingEl = null;
+    }
+    const last = state.timeline[state.timeline.length - 1];
+    const lastToolBusy = last && last.kind === "tool" && (last.status === "running" || last.status === "waiting");
+    const lastAssistant = last && last.kind === "assistant";
+    const show = state.connected && state.busy && state.booted
+      && !state.pendingPermission && !lastToolBusy && !lastAssistant;
+    if (!show) return;
+
+    typingEl = div("typing");
+    const dots = span("typing-dots");
+    dots.setAttribute("aria-hidden", "true");
+    dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
+    typingEl.append(dots, span("", "در حال فکر کردن…"));
+    els.chatInner.appendChild(typingEl);
+    if (isNearBottom()) scrollToBottom(false);
+  }
+
+  function appendItemElement(item, scroll) {
+    const empty = els.chatInner.querySelector(".empty-state");
+    if (empty) empty.remove();
+    const node = itemElement(item);
+    if (typingEl && typingEl.parentNode === els.chatInner) {
+      els.chatInner.insertBefore(node, typingEl);
+    } else {
+      els.chatInner.appendChild(node);
+    }
+    if (scroll) scrollToBottom(false);
+  }
+
+  function addTimelineItem(item) {
+    if (!item || state.timeline.some((it) => it.id === item.id)) return;
+    const stick = item.kind === "user" || isNearBottom();
+    state.timeline.push(item);
+    appendItemElement(item, stick);
+    renderTyping();
+  }
+
+  function patchItem(itemId, patch) {
+    const item = state.timeline.find((it) => it.id === itemId);
+    if (!item) return;
+    Object.assign(item, patch);
+    refreshItem(itemId);
+  }
+
+  function refreshItem(itemId) {
+    const item = state.timeline.find((it) => it.id === itemId);
+    const old = els.chatInner.querySelector(`[data-item-id="${itemId}"]`);
+    if (!item || !old) {
+      renderChat();
+      return;
+    }
+    old.replaceWith(itemElement(item));
+  }
+
+  function onPermissionRequest(permission) {
+    if (!permission) return;
+    state.pendingPermission = permission;
+    const hasTool = state.timeline.some((it) => it.id === permission.item_id);
+    if (hasTool) {
+      refreshItem(permission.item_id);
+    } else {
+      renderChat();
+    }
+    updateComposer();
+    renderTyping();
+    requestAnimationFrame(() => {
+      const card = els.chatInner.querySelector(".perm-card");
+      if (card) card.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "nearest" });
+    });
+  }
+
+  function onPermissionResolved(ev) {
+    const wasPending = state.pendingPermission;
+    state.pendingPermission = null;
+    if (ev.item_id) {
+      const item = state.timeline.find((it) => it.id === ev.item_id);
+      if (item) {
+        Object.assign(item, ev.patch || {});
+        refreshItem(ev.item_id);
+      } else {
+        renderChat();
+      }
+    } else {
+      renderChat();
+    }
+    if (wasPending && wasPending.id === ev.id) {
+      if (ev.decision === "always") toast("برای تمام این نشست به‌خاطر سپرده شد.", "good");
+      else if (ev.decision === "yes") toast("اجازه داده شد؛ ابزار در حال اجراست.", "info");
+      else toast("درخواست رد شد؛ ایجنت نتیجه را می‌بیند.", "info");
+    }
+    updateComposer();
+    renderTyping();
+  }
+
+  // ------------------------------------------------------------------
+  // Empty state (hero)
+  // ------------------------------------------------------------------
+
+  const HERO_HTML = `
+    <div class="hero">
+      <div class="hero-copy">
+        <span class="hero-kicker">کارگاه کدنویسی محلی</span>
+        <h1>بساز، بخوان، <em>بیازمای.</em></h1>
+        <p>mycode با ابزارهای واقعی در پروژهٔ شما کار می‌کند: فایل را می‌خواند، با اجازهٔ شما ویرایش می‌کند و خروجی تست را می‌بیند. زمینه را هم خودش مدیریت می‌کند تا گفتگوهای طولانی جا شوند.</p>
+      </div>
+      <div class="hero-terminal" aria-hidden="true">
+        <div class="term-bar"><span></span><span></span><span></span><b>mycode — project</b></div>
+        <div class="term-body">
+          <div><span class="t-prompt">›</span> باگ parse_duration را پیدا و رفع کن</div>
+          <div class="t-dim">grep_search  def parse_duration</div>
+          <div class="t-dim">read_file    utils.py</div>
+          <div class="t-warn">edit_file    utils.py  ·  در انتظار اجازه</div>
+          <div class="t-ok">run_bash     python verify.py  ·  5400 ✓</div>
+          <div class="t-caret">› <i></i></div>
+        </div>
+      </div>
+    </div>
+    <div class="suggestions">
+      <button class="suggestion" type="button" data-prompt="باگ parse_duration را در utils.py پیدا کن، کوتاه توضیح بده و با یک ویرایش کوچک رفعش کن؛ بعد تست‌ها را اجرا کن.">
+        <span class="suggestion-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.3 2.3-2.3-2.3 2.3-2.3Z"/></svg></span>
+        <span><b>رفع باگ نمونه</b><small>parse_duration(&quot;1h30m&quot;) باید ۵۴۰۰ برگرداند</small></span>
+      </button>
+      <button class="suggestion" type="button" data-prompt="ساختار پروژه را بررسی کن و یک نقشهٔ کوتاه از فایل‌های مهم و نحوهٔ اجرای تست‌ها بده.">
+        <span class="suggestion-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg></span>
+        <span><b>شناخت پروژه</b><small>گشتن در فایل‌ها، خواندن AGENTS.md و تست‌ها</small></span>
+      </button>
+      <button class="suggestion" type="button" data-prompt="تست‌های پروژه را اجرا کن، خروجی را خلاصه کن و اگر خطایی هست ریشه‌اش را پیدا کن.">
+        <span class="suggestion-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 4h8M10 4v5l-4.5 8a2 2 0 0 0 1.7 3h9.6a2 2 0 0 0 1.7-3L14 9V4M7.5 15h9"/></svg></span>
+        <span><b>اجرای تست‌ها</b><small>اجرای pytest و تحلیل خروجی</small></span>
+      </button>
+    </div>`;
+
+  function renderEmptyState() {
+    const wrap = div("empty-state");
+    wrap.innerHTML = HERO_HTML;
+    wrap.querySelectorAll(".suggestion").forEach((btn) => {
+      btn.disabled = !canSend();
+      btn.addEventListener("click", () => {
+        const prompt = btn.dataset.prompt || "";
+        els.promptInput.value = prompt;
+        autoResize();
+        updateComposer();
+        els.promptInput.focus();
+        els.promptInput.setSelectionRange(prompt.length, prompt.length);
+      });
+    });
+    return wrap;
+  }
+
+  // ------------------------------------------------------------------
+  // Timeline item renderers
+  // ------------------------------------------------------------------
+
+  function itemElement(item) {
+    if (!item || !item.kind) return div("note", "رویداد ناشناخته");
+    switch (item.kind) {
+      case "user": return userElement(item);
+      case "assistant": return assistantElement(item);
+      case "tool": return toolElement(item);
+      case "note": return noteElement(item);
+      default: return noteElement({ content: String(item.content || ""), tone: "info" });
+    }
+  }
+
+  function userElement(item) {
+    const wrap = div("msg msg-user");
+    wrap.dataset.itemId = item.id;
+    const bubble = div("bubble-user", item.content || "");
+    if (item.prefetched) bubble.appendChild(div("user-meta", "درخت پروژه به این پیام ضمیمه شد"));
+    wrap.appendChild(bubble);
+    return wrap;
+  }
+
+  function assistantElement(item) {
+    const tone = item.tone || "normal";
+    const wrap = div("msg msg-assistant");
+    wrap.dataset.itemId = item.id;
+    wrap.dataset.tone = tone;
+
+    const avatar = div("assistant-avatar", "›_");
+    avatar.setAttribute("aria-hidden", "true");
+
+    const body = div("assistant-body");
+    const head = div("assistant-head");
+    head.appendChild(span("assistant-name", "mycode"));
+    if (tone === "warn") head.appendChild(span("assistant-tone", "متوقف شد"));
+    if (tone === "error") head.appendChild(span("assistant-tone", "خطا"));
+
+    const card = div("assistant-card md");
+    renderMarkdown(card, item.content || "");
+    body.append(head, card);
+    wrap.append(avatar, body);
+    return wrap;
+  }
+
+  function noteElement(item) {
+    const node = div("note");
+    node.dataset.itemId = item.id;
+    node.dataset.tone = item.tone || "info";
+    const mark = item.tone === "good" ? "✓" : item.tone === "warn" ? "!" : "•";
+    const icon = span("", mark);
+    icon.setAttribute("aria-hidden", "true");
+    node.append(icon, span("", item.content || ""));
+    return node;
+  }
+
+  const TOOL_ICONS = {
+    read_file: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6V3Z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
+    write_file: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l10-10-4-4L4 16v4Z"/><path d="M13 7l4 4"/></svg>',
+    edit_file: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z"/></svg>',
+    run_bash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7l5 5-5 5M13 17h6"/></svg>',
+    glob_files: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>',
+    grep_search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
+  };
+
+  const TOOL_ACTIONS = {
+    read_file: "خواندن فایل",
+    write_file: "نوشتن فایل",
+    edit_file: "ویرایش فایل",
+    run_bash: "اجرای دستور شل",
+    glob_files: "پیدا کردن فایل‌ها",
+    grep_search: "جست‌وجو در فایل‌ها",
+  };
+
+  const STATUS_LABELS = {
+    running: "در حال اجرا",
+    waiting: "در انتظار اجازه",
+    done: "انجام شد",
+    error: "خطا",
+    denied: "رد شد",
+  };
+
+  function toolSummary(item) {
+    const a = item.args;
+    if (!a || typeof a !== "object") return "";
+    switch (item.name) {
+      case "read_file":
+      case "write_file":
+      case "edit_file":
+        return String(a.path ?? "");
+      case "run_bash":
+        return String(a.command ?? "");
+      case "glob_files":
+        return String(a.pattern ?? "");
+      case "grep_search":
+        return String(a.pattern ?? "") + (a.path ? `  ·  ${a.path}` : "");
+      default:
+        try { return JSON.stringify(a).slice(0, 90); } catch (_) { return ""; }
+    }
+  }
+
+  function toolModeLabel(item) {
+    if (item.decision === "ask") return "با اجازهٔ شما";
+    if (item.decision === "deny") return "دستور خطرناک";
+    if (item.decision === "allow") return "خودکار";
+    if (item.decision === "error") return "فراخوانی نامعتبر";
+    return "";
+  }
+
+  function toolElement(item) {
+    const wrap = div("tool-item");
+    wrap.dataset.itemId = item.id;
+
+    const card = div("tool-card");
+    card.dataset.status = item.status || "running";
+    card.dataset.tool = item.name || "";
+
+    const main = div("tool-main");
+    const icon = div("tool-icon");
+    icon.dataset.tool = item.name || "";
+    icon.innerHTML = TOOL_ICONS[item.name] || TOOL_ICONS.run_bash;
+
+    const info = div("tool-info");
+    const title = div("tool-title");
+    title.append(span("tool-name", item.name || "tool"), span("tool-summary", toolSummary(item)));
+    const subBits = [TOOL_ACTIONS[item.name] || "ابزار"];
+    const mode = toolModeLabel(item);
+    if (mode) subBits.push(mode);
+    const sub = div("tool-sub", subBits.join(" · "));
+    if (item.reason) sub.title = item.reason;
+    info.append(title, sub);
+
+    const status = span("tool-status", STATUS_LABELS[item.status] || item.status || "");
+    main.append(icon, info, status);
+    card.appendChild(main);
+
+    const pending = state.pendingPermission;
+    if (pending && (item.id === pending.item_id || item.permission_id === pending.id)) {
+      card.appendChild(permissionCard(pending));
+    }
+
+    if (item.output !== null && item.output !== undefined) {
+      const details = document.createElement("details");
+      details.className = "tool-output-wrap";
+      if (item.status === "error" || item.status === "denied") details.open = true;
+      const lines = String(item.output).split("\n").length;
+      const summary = document.createElement("summary");
+      summary.textContent = `مشاهدهٔ نتیجه (${faNum(lines)} خط)`;
+      const pre = document.createElement("pre");
+      pre.className = "tool-output";
+      pre.textContent = String(item.output);
+      details.append(summary, pre);
+      card.appendChild(details);
+    }
+
+    wrap.appendChild(card);
+    return wrap;
+  }
+
+  function standalonePermissionElement(permission) {
+    const wrap = div("tool-item");
+    wrap.dataset.permissionWrap = permission.id;
+    const card = div("tool-card");
+    card.dataset.status = "waiting";
+    card.appendChild(permissionCard(permission));
+    wrap.appendChild(card);
+    return wrap;
+  }
+
+  // ------------------------------------------------------------------
+  // Permission card
+  // ------------------------------------------------------------------
+
+  function appendDiffLines(container, text, marker, className) {
+    String(text ?? "").replace(/\r?\n$/, "").split("\n").forEach((line) => {
+      container.appendChild(span(`diff-line ${className}`, `${marker} ${line}`));
+    });
+  }
+
+  function permissionCard(permission) {
+    const tool = permission.tool || "";
+    const args = permission.args && typeof permission.args === "object" ? permission.args : {};
+
+    const card = div("perm-card");
+    card.setAttribute("role", "group");
+    card.setAttribute("aria-label", `درخواست مجوز برای ${tool}`);
+
+    const head = div("perm-head");
+    const icon = span("perm-icon", "!");
+    icon.setAttribute("aria-hidden", "true");
+    const htext = document.createElement("div");
+    const action = TOOL_ACTIONS[tool] || tool;
+    const path = args.path ? ` ${args.path}` : "";
+    htext.append(div("perm-title", "نیاز به اجازهٔ شما"), div("perm-reason", `${action}${path}`));
+    head.append(icon, htext);
+    card.appendChild(head);
+
+    const body = div("perm-body");
+    if (tool === "edit_file") {
+      const file = span("perm-file", `${tool}  ·  ${args.path || ""}`);
+      const diff = div("diff-view");
+      appendDiffLines(diff, args.old_string, "-", "diff-del");
+      appendDiffLines(diff, args.new_string, "+", "diff-add");
+      body.append(file, diff);
+    } else if (tool === "write_file") {
+      const content = String(args.content ?? "");
+      body.append(
+        span("perm-file", `${tool}  ·  ${args.path || ""}`),
+        div("perm-label", `پیش‌نمایش محتوا (${faNum(content.length)} کاراکتر)`)
+      );
+      const preview = document.createElement("pre");
+      preview.className = "perm-code";
+      const shown = content.length > 4000 ? `${content.slice(0, 4000)}\n… (متن کامل ${faNum(content.length)} کاراکتر است)` : content;
+      preview.textContent = shown || "(فایل خالی)";
+      body.appendChild(preview);
+    } else if (tool === "run_bash") {
+      const pre = document.createElement("pre");
+      pre.className = "perm-code";
+      const prompt = span("prompt", "$ ");
+      prompt.setAttribute("aria-hidden", "true");
+      pre.append(prompt, document.createTextNode(String(args.command ?? "")));
+      body.appendChild(pre);
+    } else {
+      const pre = document.createElement("pre");
+      pre.className = "perm-code";
+      try { pre.textContent = JSON.stringify(args, null, 2); } catch (_) { pre.textContent = String(args); }
+      body.appendChild(pre);
+    }
+    card.appendChild(body);
+
+    const actions = div("perm-actions");
+    const makeButton = (label, cls, decision, shortcut) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `btn ${cls}`;
+      btn.textContent = label;
+      btn.dataset.decision = decision;
+      btn.setAttribute("aria-keyshortcuts", shortcut);
+      btn.addEventListener("click", () => answerPermission(permission, decision, actions));
+      return btn;
+    };
+    actions.append(
+      makeButton("اجازه بده", "btn-allow", "yes", "y"),
+      makeButton("همیشه اجازه بده", "btn-always", "always", "a"),
+      makeButton("رد کن", "btn-deny", "no", "n")
+    );
+    card.appendChild(actions);
+    card.appendChild(div("perm-note", "«همیشه» تا پایان این نشست به‌خاطر سپرده می‌شود · کلیدهای سریع: y / a / n"));
+    return card;
+  }
+
+  async function answerPermission(permission, decision, actionsEl) {
+    if (actionsEl.dataset.sending === "1") return;
+    actionsEl.dataset.sending = "1";
+    actionsEl.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    try {
+      const res = await fetch("/api/permission", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: permission.id, decision }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "پاسخ مجوز پذیرفته نشد.");
+    } catch (err) {
+      actionsEl.dataset.sending = "";
+      actionsEl.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+      toast(err.message || "خطا در ارسال پاسخ مجوز.", "error");
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Tiny safe Markdown renderer (DOM-based, no innerHTML for model text)
+  // ------------------------------------------------------------------
+
+  const INLINE_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g;
+
+  function appendInline(parent, text) {
+    const source = String(text ?? "");
+    let last = 0;
+    let match;
+    INLINE_RE.lastIndex = 0;
+    while ((match = INLINE_RE.exec(source)) !== null) {
+      if (match.index > last) parent.appendChild(document.createTextNode(source.slice(last, match.index)));
+      const token = match[0];
+      if (token.startsWith("`")) {
+        parent.appendChild(el("code", "", token.slice(1, -1)));
+      } else if (token.startsWith("**")) {
+        const strong = document.createElement("strong");
+        appendInline(strong, token.slice(2, -2));
+        parent.appendChild(strong);
+      } else {
+        const m = token.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
+        if (m) {
+          const a = document.createElement("a");
+          a.textContent = m[1];
+          a.href = m[2];
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          parent.appendChild(a);
+        } else {
+          parent.appendChild(document.createTextNode(token));
+        }
+      }
+      last = INLINE_RE.lastIndex;
+    }
+    if (last < source.length) parent.appendChild(document.createTextNode(source.slice(last)));
+  }
+
+  function appendCodeBlock(root, code, lang) {
+    const wrap = div("code-block");
+    const head = div("code-head");
+    const label = span("", lang || "code");
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "copy-btn";
+    copy.textContent = "کپی";
+    copy.addEventListener("click", async () => {
+      try {
+        await copyText(code);
+        copy.textContent = "کپی شد";
+        setTimeout(() => { copy.textContent = "کپی"; }, 1400);
+      } catch (_) {
+        toast("کپی‌کردن ممکن نشد.", "error");
+      }
+    });
+    head.append(label, copy);
+    const pre = document.createElement("pre");
+    const codeEl = document.createElement("code");
+    codeEl.textContent = code;
+    pre.appendChild(codeEl);
+    wrap.append(head, pre);
+    root.appendChild(wrap);
+  }
+
+  const BLOCK_RE = /^(#{1,3})\s+.+|^\s*[-*]\s+|^\s*\d+[.)]\s+|^>\s?/;
+
+  function appendMarkdownText(root, raw) {
+    const lines = String(raw).replace(/^\n+|\n+$/g, "").split("\n");
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) { i++; continue; }
+
+      const heading = line.match(/^(#{1,3})\s+(.+)$/);
+      if (heading) {
+        const node = document.createElement(`h${heading[1].length}`);
+        appendInline(node, heading[2]);
+        root.appendChild(node);
+        i++;
+        continue;
+      }
+
+      if (/^\s*[-*]\s+/.test(line)) {
+        const ul = document.createElement("ul");
+        while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+          const li = document.createElement("li");
+          appendInline(li, lines[i].replace(/^\s*[-*]\s+/, ""));
+          ul.appendChild(li);
+          i++;
+        }
+        root.appendChild(ul);
+        continue;
+      }
+
+      if (/^\s*\d+[.)]\s+/.test(line)) {
+        const ol = document.createElement("ol");
+        while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+          const li = document.createElement("li");
+          appendInline(li, lines[i].replace(/^\s*\d+[.)]\s+/, ""));
+          ol.appendChild(li);
+          i++;
+        }
+        root.appendChild(ol);
+        continue;
+      }
+
+      if (/^>\s?/.test(line)) {
+        const quote = document.createElement("blockquote");
+        const buf = [];
+        while (i < lines.length && /^>\s?/.test(lines[i])) {
+          buf.push(lines[i].replace(/^>\s?/, ""));
+          i++;
+        }
+        buf.forEach((text, idx) => {
+          if (idx > 0) quote.appendChild(document.createElement("br"));
+          appendInline(quote, text);
+        });
+        root.appendChild(quote);
+        continue;
+      }
+
+      const buf = [];
+      while (i < lines.length && lines[i].trim() && !BLOCK_RE.test(lines[i])) {
+        buf.push(lines[i]);
+        i++;
+      }
+      if (buf.length === 0) {
+        // Defensive progress guarantee: never loop on an unconsumed line.
+        buf.push(line);
+        i++;
+      }
+      const p = document.createElement("p");
+      buf.forEach((text, idx) => {
+        if (idx > 0) p.appendChild(document.createElement("br"));
+        appendInline(p, text);
+      });
+      root.appendChild(p);
+    }
+  }
+
+  function renderMarkdown(root, text) {
+    root.textContent = "";
+    const source = String(text ?? "").replace(/\r\n?/g, "\n");
+    const fence = /```([^\n`]*)\n?([\s\S]*?)```/g;
+    let last = 0;
+    let match;
+    while ((match = fence.exec(source)) !== null) {
+      if (match.index > last) appendMarkdownText(root, source.slice(last, match.index));
+      appendCodeBlock(root, match[2].replace(/\n$/, ""), (match[1] || "").trim());
+      last = fence.lastIndex;
+    }
+    if (last < source.length) appendMarkdownText(root, source.slice(last));
+    if (!root.childNodes.length) appendMarkdownText(root, source);
+  }
+
+  // ------------------------------------------------------------------
+  // Sidebar drawer + help dialog
+  // ------------------------------------------------------------------
+
+  function openSidebar() {
+    els.sidebar.classList.add("open");
+    els.sidebarScrim.hidden = false;
+    els.menuBtn.setAttribute("aria-expanded", "true");
+  }
+
+  function closeSidebar() {
+    els.sidebar.classList.remove("open");
+    els.sidebarScrim.hidden = true;
+    els.menuBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function openHelp() {
+    if (typeof els.helpDialog.showModal === "function") {
+      if (!els.helpDialog.open) els.helpDialog.showModal();
+    } else {
+      els.helpDialog.setAttribute("open", "");
+    }
+  }
+
+  function closeHelp() {
+    if (typeof els.helpDialog.close === "function") {
+      if (els.helpDialog.open) els.helpDialog.close();
+    } else {
+      els.helpDialog.removeAttribute("open");
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Render all + wiring
+  // ------------------------------------------------------------------
+
+  function renderAll() {
+    updateSidebar();
+    renderChat();
+    updateComposer();
+  }
+
+  function handlePermissionShortcut(e) {
+    if (!state.pendingPermission || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (els.helpDialog.open) return;
+    const target = e.target;
+    const tag = target && target.tagName ? target.tagName.toLowerCase() : "";
+    if (target && (target.isContentEditable || tag === "textarea" || tag === "input" || tag === "select")) return;
+    const decision = { y: "yes", a: "always", n: "no" }[String(e.key || "").toLowerCase()];
+    if (!decision) return;
+    const btn = els.chatInner.querySelector(`.perm-card [data-decision="${decision}"]`);
+    if (btn && !btn.disabled) {
+      e.preventDefault();
+      btn.click();
+    }
+  }
+
+  function bindEvents() {
+    els.themeBtn.addEventListener("click", toggleTheme);
+    els.helpBtn.addEventListener("click", openHelp);
+    els.closeHelpBtn.addEventListener("click", closeHelp);
+    els.helpDialog.addEventListener("click", (e) => {
+      if (e.target === els.helpDialog) closeHelp();
+    });
+
+    els.menuBtn.addEventListener("click", () => {
+      if (els.sidebar.classList.contains("open")) closeSidebar();
+      else openSidebar();
+    });
+    els.sidebarScrim.addEventListener("click", closeSidebar);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && els.sidebar.classList.contains("open")) closeSidebar();
+      handlePermissionShortcut(e);
+    });
+
+    els.refreshContextBtn.addEventListener("click", () => refreshContext(true));
+    els.compactBtn.addEventListener("click", compactNow);
+    els.newChatBtn.addEventListener("click", resetSession);
+
+    els.composer.addEventListener("submit", (e) => {
+      e.preventDefault();
+      submitPrompt();
+    });
+    els.promptInput.addEventListener("input", () => {
+      autoResize();
+      updateComposer();
+    });
+    els.promptInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        els.composer.requestSubmit();
+      }
+    });
+    els.sendBtn.disabled = true;
+  }
+
+  initTheme();
+  bindEvents();
+  updateComposer();
+  connect();
+})();
