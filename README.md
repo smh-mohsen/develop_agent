@@ -6,9 +6,10 @@
 در گفتگوهای طولانی خودش را فشرده (compact) کند.
 
 کد از روی اسلایدهای PDF هفتهٔ ۵ و ۶ سرهم شده و روی مسیر **Python** (با SDK
-رسمی OpenAI) پیاده‌سازی شده است؛ اما درخواست‌ها به‌جای سرور OpenAI مستقیم، از
-طریق درگاه سازگار با OpenAI **GapGPT** به مدل پیش‌فرض `gpt-4o-mini` فرستاده
-می‌شوند. کدهای JavaScript موجود در PDFها پورت نشده‌اند.
+رسمی OpenAI) پیاده‌سازی شده است. درخواست‌ها به هر سرویس‌دهندهٔ سازگار با
+OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شوند و `base_url`،
+کلید API و نام مدل هم از متغیر محیطی و هم از داخل Web UI قابل تنظیم‌اند؛ مدل
+پیش‌فرض `gpt-4o-mini` است. کدهای JavaScript موجود در PDFها پورت نشده‌اند.
 
 علاوه بر REPL ترمینال، یک **Web UI محلی فارسی و راست‌به‌چپ** هم دارد:
 `python main.py --web`. این رابط با کتابخانهٔ استاندارد پایتون و بدون وابستگی
@@ -57,7 +58,7 @@
 │   ├── __main__.py              # python -m mycode
 │   ├── cli.py                   # REPL، دستورها و فلگ‌های CLI از جمله --web
 │   ├── agent.py                 # run_agent + dispatch + ALLOWLIST + قلاب on_event
-│   ├── llm.py                   # کلاینت GapGPT (OpenAI-compatible) و مدل مشترک
+│   ├── llm.py                   # کلاینت OpenAI-compatible و مدل مشترک
 │   ├── ui.py                    # ask_user / پرامپت مجوز در ترمینال
 │   ├── webui.py                 # سرور محلی Web UI (stdlib HTTP + SSE)
 │   ├── webstore.py              # ذخیرهٔ محلی تنظیمات و تاریخچهٔ گفتگوها (JSON)
@@ -80,17 +81,22 @@
 └── tests/                       # ۹۷ تست با pytest (مدل شبیه‌سازی‌شده + سرور محلی آزمایشی)
 ```
 
-## راه‌اندازی (اتصال به GapGPT)
+## راه‌اندازی (اتصال به سرویس مدل)
 
-به Python 3.10 یا بالاتر نیاز دارید. اول از
-<https://gapgpt.app/platform-v2/tokens> یک کلید API بسازید (اعتبار API جدا از
-اشتراک گفت‌وگوی GapGPT است).
+به Python 3.10 یا بالاتر نیاز دارید. `mycode` با هر سرویس‌دهندهٔ سازگار با
+OpenAI کار می‌کند؛ کافی است آدرس پایه، کلید API و نام مدلی که از tool calling
+پشتیبانی می‌کند را بدهید. ساده‌ترین راه برای Web UI واردکردن این سه مقدار از
+پنجرهٔ تنظیمات داخل برنامه است؛ برای REPL و `-p` از متغیرهای محیطی استفاده
+کنید.
 
-در PowerShell:
+در PowerShell (نمونه با OpenAI):
 
 ```powershell
 python -m pip install -r requirements.txt
-$env:GAPGPT_API_KEY = "کلید-GapGPT-شما"
+$env:MYCODE_API_KEY = "sk-..."
+# اختیاری برای سرویس دیگری که سازگار با OpenAI است:
+# $env:MYCODE_BASE_URL = "https://openrouter.ai/api/v1"
+# $env:MYCODE_MODEL = "مدل-شما"
 python main.py
 ```
 
@@ -98,38 +104,35 @@ python main.py
 
 ```bash
 python -m pip install -r requirements.txt
-export GAPGPT_API_KEY=کلید-GapGPT-شما
+export MYCODE_API_KEY=sk-...
 python main.py
 ```
 
-`mycode` از SDK رسمی OpenAI استفاده می‌کند، ولی `base_url` روی GapGPT تنظیم
-شده است؛ به حساب OpenAI یا کارت بانکی خارجی نیازی نیست. خط اول REPL مدل و
-آدرس مقصد را نشان می‌دهد:
+`mycode` از SDK رسمی OpenAI استفاده می‌کند و فقط `base_url` را به سرویس دلخواه
+شما تغییر می‌دهد. خط اول REPL مدل و آدرس مقصد را نشان می‌دهد:
 
 ```text
-model: gpt-4o-mini via https://api.gapgpt.ir/v1
+model: gpt-4o-mini via https://api.openai.com/v1
 ```
 
 | متغیر محیطی | پیش‌فرض | توضیح |
 |---|---|---|
-| `GAPGPT_API_KEY` | — | کلید API گپ‌جی‌پی‌تی (الزامی) |
-| `MYCODE_MODEL` | `gpt-4o-mini` | شناسهٔ مدل؛ مثلاً `gpt-4o`، `gpt-4.1-mini`، `gpt-5-mini` یا هر مدل دیگری که در پنل GapGPT دارید |
-| `GAPGPT_BASE_URL` | `https://api.gapgpt.ir/v1` | آدرس پایهٔ سازگار با OpenAI؛ گزینه‌های دیگر: `https://api.gapgpt.app/v1` و `https://api.gapapi.com/v1` |
+| `MYCODE_API_KEY` | — | کلید API سرویس شما (الزامی؛ `OPENAI_API_KEY` هم به‌عنوان جایگزین خوانده می‌شود) |
+| `MYCODE_MODEL` | `gpt-4o-mini` | شناسهٔ مدل؛ مثلاً `gpt-4o`، `gpt-4.1-mini` یا هر مدلی که سرویس شما ارائه می‌دهد |
+| `MYCODE_BASE_URL` | `https://api.openai.com/v1` | آدرس پایهٔ سازگار با OpenAI (مثلاً `https://openrouter.ai/api/v1` یا `https://api.deepseek.com/v1`؛ `OPENAI_BASE_URL` هم جایگزین است) |
 
 نکته‌ها:
 - مدل انتخابی باید از tool calling پشتیبانی کند. اگر مدلی ابزارها را نشناخت
-  یا خطای مربوط به `tools` داد، یک مدل GPT مثل `gpt-4o-mini` یا `gpt-4o` را
-  امتحان کنید.
+  یا خطای مربوط به `tools` داد، مدل دیگری از همان سرویس انتخاب کنید.
 - تغییر مدل بدون دست‌زدن به کد: `$env:MYCODE_MODEL = "gpt-4o"` پیش از اجرا.
-- تغییر آدرس پایه (مثلاً اگر دامنهٔ دیگری در دسترس‌تر بود):
-  `$env:GAPGPT_BASE_URL = "https://api.gapapi.com/v1"`.
-- سازگاری با تنظیمات قبلی: اگر `GAPGPT_API_KEY` خالی باشد، `OPENAI_API_KEY` و
-  اگر `GAPGPT_BASE_URL` خالی باشد، `OPENAI_BASE_URL` هم خوانده می‌شوند.
+- تغییر آدرس پایه: `$env:MYCODE_BASE_URL = "https://openrouter.ai/api/v1"`.
+- اگر `MYCODE_API_KEY` خالی باشد، `OPENAI_API_KEY` و اگر `MYCODE_BASE_URL`
+  خالی باشد، `OPENAI_BASE_URL` خوانده می‌شود.
 
 ### تست سریع اتصال
 
 ```powershell
-$env:GAPGPT_API_KEY = "کلید-GapGPT-شما"
+$env:MYCODE_API_KEY = "sk-..."
 python main.py --cwd examples\buggy_repo --no-prefetch -p "فقط در یک جمله بگو اتصال برقرار است."
 ```
 
@@ -180,10 +183,9 @@ mycode --cwd examples\buggy_repo
 ## رابط وب محلی (Web UI)
 
 ```powershell
-$env:GAPGPT_API_KEY = "کلید-GapGPT-شما"
-
 # در پوشهٔ پروژهٔ خودتان؛ مرورگر خودکار روی http://127.0.0.1:8765 باز می‌شود
 python main.py --web
+# اگر کلید/مدل را از قبل تنظیم نکرده‌اید، از دکمهٔ تنظیمات بالای صفحه وارد کنید.
 
 # با پوشهٔ مشخص، پورت دلخواه و بدون بازکردن خودکار مرورگر
 python main.py --cwd examples\buggy_repo --web --port 9000 --no-browser
@@ -215,7 +217,7 @@ python main.py --web --port 8766
   «اجازه بده» / «همیشه اجازه بده» / «رد کن» (یا کلیدهای `y` / `a` / `n` وقتی
   فوکوس داخل کادر پیام نیست) دقیقاً همان `ask_user` ترمینال را پاسخ می‌دهند.
 - **پنل پروژه و بودجهٔ زمینه:** نام و مسیر پروژه، وضعیت `AGENTS.md`، مدل و
-  آدرس GapGPT، نوار مصرف توکن (تفکیک سیستم‌پرامپت از گفتگو) با نشانگر آستانهٔ
+  آدرس سرویس، نوار مصرف توکن (تفکیک سیستم‌پرامپت از گفتگو) با نشانگر آستانهٔ
   فشرده‌سازی خودکار، دکمهٔ به‌روزرسانی و `فشرده‌سازی` دستی.
 - **دستورهای میز فرمان:** `/context`، `/compact`، `/new` (گفتگوی تازه)،
   `/clear` (پاک‌کردن گفتگوی فعلی)، `/settings`، `/help` و `/exit` (فقط راهنمایی
@@ -228,11 +230,11 @@ python main.py --web --port 8766
 
 نکته‌های عملیاتی:
 - `--web` حتی بدون کلید API هم بالا می‌آید تا کلید را از پنجرهٔ تنظیمات داخل
-  برنامه وارد کنید؛ REPL و `-p` مثل قبل به `GAPGPT_API_KEY` نیاز دارند. ترکیب
-  `--web` با `-p/--prompt` مجاز نیست.
+  برنامه وارد کنید؛ REPL و `-p` مثل قبل به `MYCODE_API_KEY` (یا
+  `OPENAI_API_KEY`) نیاز دارند. ترکیب `--web` با `-p/--prompt` مجاز نیست.
 - ترتیب اولویت تنظیمات: مقادیر ذخیره‌شده در `~/.mycode/settings.json` (از پنجرهٔ
   تنظیمات) روی متغیرهای محیطی آن پروسه اولویت دارند؛ اگر فایل تنظیمات وجود
-  نداشته باشد، `GAPGPT_API_KEY`/`OPENAI_API_KEY`، `GAPGPT_BASE_URL`/
+  نداشته باشد، `MYCODE_API_KEY`/`OPENAI_API_KEY`، `MYCODE_BASE_URL`/
   `OPENAI_BASE_URL` و `MYCODE_MODEL` مثل قبل استفاده می‌شوند. برای مکان دیگر
   می‌توانید `MYCODE_STATE_DIR` را تنظیم کنید.
 - اگر پورت اشغال باشد خطا چاپ می‌شود و کد خروج `2` برمی‌گردد؛ روی ویندوز
@@ -256,7 +258,7 @@ python main.py --web --port 8766
 
 ```powershell
 python examples\buggy_repo\verify.py   # الان fail می‌شود
-$env:GAPGPT_API_KEY = "کلید-GapGPT-شما"
+$env:MYCODE_API_KEY = "sk-..."
 python main.py --cwd examples\buggy_repo
 ```
 
@@ -313,7 +315,7 @@ python -m pytest -q
 این‌ها را پوشش می‌دهند: قرارداد ابزارها، همهٔ گاردهای `edit_file`، بریدن و
 timeout شل، الگوهای خطرناک و allowlist، ترتیب `AGENTS.md`، اسمبل سیستم‌پرامپت،
 گزارش `/context`، فشرده‌سازی و مرز امن tool call، pre-fetch، تنظیمات اتصال
-GapGPT و خطای کلید/مدل در CLI، حلقهٔ کامل ایجنت (از جمله اصلاح باگ، رد مجوز،
+سرویس مدل و خطای کلید/مدل در CLI، حلقهٔ کامل ایجنت (از جمله اصلاح باگ، رد مجوز،
 `always`، آرگومان بد، سقف گام و جایگزینی تاریخچه)، رویدادهای `on_event`، و
 Web UI: وضعیت snapshot، پیش‌بارگذاری نوبت اول، انتظار/پاسخ مجوز (`yes` /
 `always` / `no`)، قفل نوبت هم‌زمان، فشرده‌سازی موفق/کوتاه/ناموفق، ریست،

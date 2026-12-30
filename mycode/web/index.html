@@ -238,18 +238,18 @@
       <div class="settings-head">
         <div>
           <span class="help-kicker">اتصال به مدل</span>
-          <h2 id="settingsTitle">تنظیمات GapGPT</h2>
+          <h2 id="settingsTitle">تنظیمات سرویس مدل</h2>
         </div>
         <button class="icon-btn" id="closeSettingsBtn" type="button" aria-label="بستن تنظیمات">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
       <div class="settings-body">
-        <p class="settings-intro">آدرس سرویس، نام مدل و کلید API را همین‌جا تغییر دهید. تغییرات بلافاصله برای گفتگوهای بعدی اعمال و به‌صورت محلی روی همین دستگاه ذخیره می‌شود.</p>
+        <p class="settings-intro">آدرس سرویس، نام مدل و کلید API را همین‌جا تغییر دهید؛ هر سرویس سازگار با OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) قابل استفاده است. تغییرات بلافاصله برای گفتگوهای بعدی اعمال و به‌صورت محلی روی همین دستگاه ذخیره می‌شود.</p>
         <label class="field">
           <span>آدرس سرویس (Base URL)</span>
-          <input id="settingsBaseUrl" name="base_url" type="url" dir="ltr" required placeholder="https://api.gapgpt.ir/v1" autocomplete="off" spellcheck="false">
-          <small>پیش‌فرض: <span dir="ltr">https://api.gapgpt.ir/v1</span></small>
+          <input id="settingsBaseUrl" name="base_url" type="url" dir="ltr" required placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false">
+          <small>پیش‌فرض: <span dir="ltr">https://api.openai.com/v1</span> — آدرس پایهٔ سرویس سازگار با OpenAI را وارد کنید.</small>
         </label>
         <label class="field">
           <span>نام مدل</span>

@@ -112,12 +112,13 @@ def main(argv=None):
             return 2
 
     if not llm.API_KEY:
-        print("mycode: GapGPT API key is not set.\n"
-              "  Get a key at https://gapgpt.app/platform-v2/tokens\n"
-              "  PowerShell:  $env:GAPGPT_API_KEY = \"sk-...\"\n"
-              "  bash/zsh:    export GAPGPT_API_KEY=sk-...\n"
+        print("mycode: API key is not set.\n"
+              "  Set MYCODE_API_KEY (or OPENAI_API_KEY) to your provider key:\n"
+              "  PowerShell:  $env:MYCODE_API_KEY = \"sk-...\"\n"
+              "  bash/zsh:    export MYCODE_API_KEY=sk-...\n"
+              "  Or run `python main.py --web` and enter it in Settings.\n"
               f"Optional: MYCODE_MODEL (default: {llm.DEFAULT_MODEL}) or "
-              f"GAPGPT_BASE_URL (default: {llm.DEFAULT_BASE_URL}).",
+              f"MYCODE_BASE_URL (default: {llm.DEFAULT_BASE_URL}).",
               file=sys.stderr)
         return 2
 

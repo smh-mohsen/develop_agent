@@ -523,7 +523,7 @@
     if (els.settingsKeyStatus) {
       els.settingsKeyStatus.textContent = s.has_api_key
         ? `کلید ذخیره شده است (${s.api_key_hint || "…"}) — برای تغییر، کلید جدید وارد کنید.`
-        : "هنوز کلیدی ثبت نشده است؛ کلید GapGPT خود را وارد کنید.";
+        : "هنوز کلیدی ثبت نشده است؛ کلید API سرویس خود را وارد کنید.";
     }
     if (els.clearApiKeyWrap) els.clearApiKeyWrap.hidden = !s.has_api_key;
     if (!s.has_api_key && els.settingsClearKey) els.settingsClearKey.checked = false;

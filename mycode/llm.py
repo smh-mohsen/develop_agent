@@ -1,17 +1,15 @@
-"""Shared LLM client and model configuration (GapGPT, OpenAI-compatible).
+"""Shared LLM client and model configuration (OpenAI-compatible providers).
 
 Both the agent loop and compaction call the model, so they share one client.
-GapGPT exposes an OpenAI-compatible endpoint, so the raw OpenAI SDK works by
-changing only base_url and the API key.
+Any OpenAI-compatible provider works by changing only base_url and the API key,
+so the raw OpenAI SDK is used directly.
 
 Environment variables:
-- GAPGPT_API_KEY    key from https://gapgpt.app/platform-v2/tokens (required
-                    before a real session; OPENAI_API_KEY is accepted as a
-                    fallback)
+- MYCODE_API_KEY    API key for the provider (required before a real session;
+                    OPENAI_API_KEY is accepted as a fallback)
 - MYCODE_MODEL      model id (default: gpt-4o-mini)
-- GAPGPT_BASE_URL   endpoint (default: https://api.gapgpt.ir/v1; alternatives:
-                    https://api.gapgpt.app/v1, https://api.gapapi.com/v1)
-- OPENAI_BASE_URL   legacy fallback for GAPGPT_BASE_URL
+- MYCODE_BASE_URL   OpenAI-compatible endpoint (default: https://api.openai.com/v1;
+                    OPENAI_BASE_URL is accepted as a fallback)
 """
 
 import os
@@ -20,15 +18,15 @@ import threading
 
 from openai import OpenAI
 
-DEFAULT_BASE_URL = "https://api.gapgpt.ir/v1"
+DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-4o-mini"
 
 
 def resolve_config(env=None):
     """Return (api_key, base_url, model) from environment variables."""
     env = os.environ if env is None else env
-    api_key = env.get("GAPGPT_API_KEY") or env.get("OPENAI_API_KEY")
-    base_url = (env.get("GAPGPT_BASE_URL")
+    api_key = env.get("MYCODE_API_KEY") or env.get("OPENAI_API_KEY")
+    base_url = (env.get("MYCODE_BASE_URL")
                 or env.get("OPENAI_BASE_URL")
                 or DEFAULT_BASE_URL)
     model = env.get("MYCODE_MODEL") or DEFAULT_MODEL

@@ -6,25 +6,25 @@ import mycode.llm as llm
 
 
 # --------------------------------------------------------------------------
-# GapGPT configuration
+# Model provider configuration (any OpenAI-compatible endpoint)
 # --------------------------------------------------------------------------
 
-def test_resolve_config_defaults_to_gapgpt():
+def test_resolve_config_defaults_to_openai_endpoint():
     api_key, base_url, model = llm.resolve_config({})
     assert api_key is None
-    assert base_url == "https://api.gapgpt.ir/v1"
+    assert base_url == "https://api.openai.com/v1"
     assert model == "gpt-4o-mini"
 
 
-def test_resolve_config_prefers_gapgpt_and_accepts_openai_fallbacks():
+def test_resolve_config_prefers_mycode_and_accepts_openai_fallbacks():
     key, base, model = llm.resolve_config({
-        "GAPGPT_API_KEY": "gap-key",
+        "MYCODE_API_KEY": "my-key",
         "OPENAI_API_KEY": "old-key",
-        "GAPGPT_BASE_URL": "https://example.test/v1",
+        "MYCODE_BASE_URL": "https://example.test/v1",
         "OPENAI_BASE_URL": "https://other.test/v1",
         "MYCODE_MODEL": "gpt-4o",
     })
-    assert (key, base, model) == ("gap-key", "https://example.test/v1", "gpt-4o")
+    assert (key, base, model) == ("my-key", "https://example.test/v1", "gpt-4o")
 
     key, base, model = llm.resolve_config({
         "OPENAI_API_KEY": "old-key",
@@ -65,29 +65,30 @@ def test_configure_updates_runtime_client_and_can_clear_key(monkeypatch):
 # CLI startup checks
 # --------------------------------------------------------------------------
 
-def test_cli_without_key_explains_gapgpt_setup(tmp_path, monkeypatch, capsys):
+def test_cli_without_key_explains_provider_setup(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli.llm, "API_KEY", None)
     code = cli.main(["--cwd", str(tmp_path)])
     assert code == 2
     err = capsys.readouterr().err
-    assert "GapGPT API key is not set" in err
-    assert "https://gapgpt.app/platform-v2/tokens" in err
-    assert "GAPGPT_API_KEY" in err
-    assert "GAPGPT_BASE_URL" in err
+    assert "API key is not set" in err
+    assert "MYCODE_API_KEY" in err
+    assert "OPENAI_API_KEY" in err
+    assert "MYCODE_BASE_URL" in err
+    assert "--web" in err
 
 
 def test_cli_banner_shows_model_and_endpoint(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli.llm, "API_KEY", "test-key")
     monkeypatch.setattr(cli.llm, "MODEL", "gpt-4o-mini")
-    monkeypatch.setattr(cli.llm, "BASE_URL", "https://api.gapgpt.ir/v1")
+    monkeypatch.setattr(cli.llm, "BASE_URL", "https://example.test/v1")
     monkeypatch.setattr(cli, "build_system_prompt", lambda: "SYSTEM")
     monkeypatch.setattr("builtins.input", lambda prompt="": "/exit")
     code = cli.main(["--cwd", str(tmp_path)])
     assert code == 0
     out = capsys.readouterr().out
-    assert "model: gpt-4o-mini via https://api.gapgpt.ir/v1" in out
+    assert "model: gpt-4o-mini via https://example.test/v1" in out
 
 
 def test_cli_one_shot_model_error_prints_error_and_returns_nonzero(tmp_path, monkeypatch, capsys):
