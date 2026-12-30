@@ -15,7 +15,7 @@
   </div>
 
   <div class="app-shell">
-    <aside class="sidebar" id="sidebar" aria-label="پنل پروژه و زمینه">
+    <aside class="sidebar" id="sidebar" aria-label="پنل گفتگوها و زمینه">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true"><span>&gt;_</span></div>
         <div class="brand-text">
@@ -33,21 +33,6 @@
             </button>
           </div>
           <div class="chat-list" id="chatList" role="list" aria-label="فهرست گفتگوها"></div>
-        </section>
-
-        <section class="side-section" aria-labelledby="sideProjectTitle">
-          <h2 class="side-label" id="sideProjectTitle">پروژه</h2>
-          <div class="project-card">
-            <div class="project-name-row">
-              <span class="pulse-dot" aria-hidden="true"></span>
-              <span class="project-name" id="sideProjectName">در حال اتصال…</span>
-            </div>
-            <div class="path-line" id="sideProjectPath" dir="ltr" title="">—</div>
-            <div class="chip-row">
-              <span class="chip" id="memoryBadge">AGENTS.md</span>
-              <span class="chip chip-muted" id="prefetchBadge">پیش‌بارگذاری</span>
-            </div>
-          </div>
         </section>
 
         <section class="side-section" aria-labelledby="sideContextTitle">
@@ -140,19 +125,71 @@
       </section>
 
       <footer class="composer-wrap">
-        <form class="composer" id="composer" autocomplete="off">
-          <label class="sr-only" for="promptInput">پیام شما</label>
-          <textarea id="promptInput" name="prompt" rows="1" placeholder="چه کاری برایتان انجام دهم؟ مثلاً: باگ utils.py را پیدا و رفع کن…" disabled></textarea>
-          <button class="send-btn" id="sendBtn" type="submit" aria-label="ارسال پیام" disabled>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M11 6l-6 6 6 6"/></svg>
-          </button>
-        </form>
-        <div class="composer-meta">
-          <span class="composer-status" id="composerStatus">
-            <i class="status-spark" aria-hidden="true"></i>
-            <span id="composerStatusText">در حال اتصال…</span>
-          </span>
-          <span class="composer-keys"><kbd>Enter</kbd> ارسال · <kbd>Shift</kbd>+<kbd>Enter</kbd> خط جدید</span>
+        <div class="composer-shell">
+          <div class="slash-menu" id="slashMenu" role="listbox" aria-label="دستورهای اسلش" hidden></div>
+
+          <form class="composer" id="composer" autocomplete="off">
+            <div class="attachment-list" id="attachmentList" aria-live="polite" hidden></div>
+            <label class="sr-only" for="promptInput">پیام شما</label>
+            <textarea id="promptInput" name="prompt" rows="1" role="combobox" aria-autocomplete="list" aria-controls="slashMenu" aria-expanded="false" placeholder="هر کاری هست بپرس، برای دیدن دستورها / را تایپ کنید…" disabled></textarea>
+
+            <div class="composer-bar">
+              <button class="composer-icon-btn" id="attachBtn" type="button" aria-label="ضمیمه‌کردن فایل" title="ضمیمه‌کردن فایل" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <input type="file" id="fileInput" multiple hidden>
+
+              <div class="combo" id="modeCombo">
+                <button class="combo-btn" id="modeBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="modeMenu" title="حالت ایجنت">
+                  <span class="combo-spark" aria-hidden="true"></span>
+                  <span id="modeLabel">سازنده</span>
+                  <svg class="combo-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div class="combo-menu mode-menu" id="modeMenu" role="listbox" aria-label="حالت ایجنت" hidden></div>
+              </div>
+
+              <div class="combo combo-model" id="modelCombo">
+                <button class="combo-btn combo-model-btn" id="modelBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelMenu" title="انتخاب مدل">
+                  <span id="composerModelName" dir="ltr">—</span>
+                  <svg class="combo-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div class="combo-menu model-menu" id="modelMenu" aria-label="انتخاب مدل" hidden>
+                  <div class="combo-menu-head">انتخاب مدل</div>
+                  <div class="combo-options" id="modelOptions" role="listbox"></div>
+                  <div class="model-custom" id="modelCustomForm">
+                    <input id="modelCustomInput" type="text" dir="ltr" placeholder="نام مدل سفارشی…" autocomplete="off" spellcheck="false" aria-label="نام مدل سفارشی">
+                    <button id="modelCustomApplyBtn" type="button">اعمال</button>
+                  </div>
+                </div>
+              </div>
+
+              <button class="send-btn" id="sendBtn" type="submit" aria-label="ارسال پیام" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+              </button>
+            </div>
+          </form>
+
+          <div class="composer-footer">
+            <div class="composer-project">
+              <span class="project-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
+              </span>
+              <span class="footer-project-name" id="footerProjectName">mycode</span>
+              <span class="branch-pill" id="footerBranch" hidden></span>
+            </div>
+            <button class="cwd-btn" id="cwdBtn" type="button" title="تغییر پوشهٔ کاری" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
+              <span id="footerCwd" dir="ltr">—</span>
+            </button>
+          </div>
+
+          <div class="composer-meta">
+            <span class="composer-status" id="composerStatus">
+              <i class="status-spark" aria-hidden="true"></i>
+              <span id="composerStatusText">در حال اتصال…</span>
+            </span>
+            <span class="composer-keys"><kbd>Enter</kbd> ارسال · <kbd>Shift</kbd>+<kbd>Enter</kbd> خط جدید · <kbd>/</kbd> دستورها</span>
+          </div>
         </div>
       </footer>
     </main>
@@ -174,12 +211,15 @@
       <div class="help-grid">
         <section class="help-block">
           <h3>دستورهای میز فرمان</h3>
+          <p class="cmd-hint">با تایپ <code>/</code> در کادر پیام، فهرست دستورها باز می‌شود.</p>
           <ul class="cmd-list">
             <li><code>/context</code><span>به‌روزرسانی نوار بودجهٔ توکن</span></li>
             <li><code>/compact</code><span>خلاصه‌کردن پیام‌های قدیمی و آزادکردن زمینه</span></li>
             <li><code>/new</code><span>شروع یک گفتگوی تازه</span></li>
+            <li><code>/clear</code><span>پاک‌کردن گفتگوی فعال</span></li>
             <li><code>/settings</code><span>تغییر آدرس سرویس، مدل و کلید API</span></li>
             <li><code>/help</code><span>بازکردن همین راهنما</span></li>
+            <li><code>/exit</code><span>راهنمای بستن Web UI</span></li>
           </ul>
         </section>
         <section class="help-block">
@@ -238,6 +278,34 @@
       <div class="settings-actions">
         <button class="btn btn-settings-cancel" id="cancelSettingsBtn" type="button">انصراف</button>
         <button class="btn btn-settings-save" id="saveSettingsBtn" type="submit">ذخیرهٔ تنظیمات</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="settings-dialog" id="cwdDialog" aria-labelledby="cwdTitle">
+    <form class="settings-card" id="cwdForm" novalidate>
+      <div class="settings-head">
+        <div>
+          <span class="help-kicker">پوشهٔ کاری</span>
+          <h2 id="cwdTitle">تغییر پوشهٔ پروژه</h2>
+        </div>
+        <button class="icon-btn" id="closeCwdBtn" type="button" aria-label="بستن پنجرهٔ پوشه">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="settings-body">
+        <p class="settings-intro">با تغییر پوشهٔ کاری، ابزارها و زمینهٔ ایجنت به پروژهٔ جدید منتقل می‌شوند و گفتگوهای هر پروژه جداگانه نگه داشته می‌شود.</p>
+        <div class="cwd-current">پوشهٔ فعلی: <code id="cwdCurrent" dir="ltr">—</code></div>
+        <label class="field">
+          <span>مسیر پوشهٔ جدید</span>
+          <input id="cwdInput" name="cwd" type="text" dir="ltr" required placeholder="D:\project\my-app" autocomplete="off" spellcheck="false">
+          <small>مسیر کامل پوشه را وارد کنید؛ مسیرهای نسبی نسبت به پوشهٔ فعلی باز می‌شوند.</small>
+        </label>
+        <div class="settings-error" id="cwdError" role="alert" hidden></div>
+      </div>
+      <div class="settings-actions">
+        <button class="btn btn-settings-cancel" id="cancelCwdBtn" type="button">انصراف</button>
+        <button class="btn btn-settings-save" id="saveCwdBtn" type="submit">تغییر پوشه</button>
       </div>
     </form>
   </dialog>

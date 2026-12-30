@@ -12,6 +12,7 @@ import copy
 import json
 import os
 import queue
+import subprocess
 import threading
 import time
 import uuid
@@ -25,6 +26,7 @@ from .context.budget import COMPACT_AT, CONTEXT_WINDOW, context_breakdown
 from .context.compact import compact
 from .context.prefetch import project_snapshot
 from .context.system import build_system_prompt
+from .tools.fs import READ_STATE
 
 STATIC_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 STATIC_TYPES = {
@@ -37,6 +39,83 @@ STATIC_TYPES = {
 }
 DEFAULT_CHAT_TITLE = "گفتگوی جدید"
 MAX_TIMELINE_OUTPUT = 16000
+MAX_ATTACHMENTS = 5
+MAX_ATTACHMENT_CHARS = 200_000
+MAX_ATTACHMENT_TOTAL = 400_000
+
+AGENT_MODES = {
+    "build": "سازنده",
+    "plan": "برنامه‌ریز",
+    "review": "بازبینی",
+}
+
+MODE_INSTRUCTIONS = {
+    "plan": ("You are in Plan mode: inspect the project and propose a concrete "
+             "plan. Do not edit files or run mutating commands unless the user "
+             "explicitly asks you to."),
+    "review": ("You are in Review mode: inspect the code and report findings, "
+               "risks and suggested fixes. Do not modify files unless the user "
+               "explicitly asks you to."),
+}
+
+
+def _git_branch(cwd):
+    try:
+        proc = subprocess.run(
+            ["git", "-C", cwd, "branch", "--show-current"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=3,
+        )
+    except Exception:
+        return ""
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout.strip()
+
+
+def _normalise_attachments(attachments):
+    """Validate browser-provided text attachments (never trust the client)."""
+    if attachments is None:
+        return []
+    if not isinstance(attachments, list):
+        raise ValueError("فهرست فایل‌های ضمیمه معتبر نیست.")
+    if len(attachments) > MAX_ATTACHMENTS:
+        raise ValueError(f"حداکثر {MAX_ATTACHMENTS} فایل می‌توانید ضمیمه کنید.")
+    result = []
+    total = 0
+    for raw in attachments:
+        if not isinstance(raw, dict):
+            raise ValueError("ساختار فایل ضمیمه معتبر نیست.")
+        name = raw.get("name")
+        content = raw.get("content")
+        if not isinstance(name, str) or not isinstance(content, str):
+            raise ValueError("نام و محتوای فایل ضمیمه الزامی است.")
+        name = os.path.basename(name.replace("\\", "/")).strip()
+        name = " ".join(name.split())
+        if not name:
+            raise ValueError("نام فایل ضمیمه نمی‌تواند خالی باشد.")
+        if len(name) > 160:
+            name = name[:155] + "…"
+        if "\x00" in content:
+            raise ValueError(f"فایل «{name}» متنی نیست و قابل ضمیمه‌کردن نیست.")
+        if len(content) > MAX_ATTACHMENT_CHARS:
+            raise ValueError(
+                f"حجم فایل «{name}» بیش از حد مجاز است "
+                f"(حداکثر {MAX_ATTACHMENT_CHARS:,} کاراکتر).")
+        total += len(content)
+        if total > MAX_ATTACHMENT_TOTAL:
+            raise ValueError("حجم مجموع فایل‌های ضمیمه بیش از حد مجاز است.")
+        result.append({"name": name, "content": content, "size": len(content)})
+    return result
+
+
+def _format_attachments(attachments):
+    blocks = ["# Attached files (provided by the user as context)"]
+    for att in attachments:
+        blocks.append(
+            f"## File: {att['name']} ({att['size']:,} chars)\n"
+            f"<attached_file>\n{att['content']}\n</attached_file>")
+    return "\n\n".join(blocks)
 
 
 def _shorten_output(content, limit=MAX_TIMELINE_OUTPUT):
@@ -76,6 +155,8 @@ class AgentSession:
 
     def __init__(self, cwd, prefetch=True, prefetch_files=40, state_dir=None):
         self.cwd = os.path.abspath(cwd)
+        self.branch = _git_branch(self.cwd)
+        self.mode = "build"
         self.prefetch = prefetch
         self.prefetch_files = prefetch_files
         self.state_dir = os.path.abspath(state_dir) if state_dir else None
@@ -285,18 +366,23 @@ class AgentSession:
         self._tool_items.clear()
         self._current_tool_item = None
 
+    def _project_payload_locked(self):
+        return {
+            "name": os.path.basename(self.cwd) or self.cwd,
+            "cwd": self.cwd,
+            "branch": self.branch,
+            "memory_loaded": "# Project instructions" in (
+                self.messages[0]["content"] if self.messages else ""),
+            "prefetch": self.prefetch,
+            "prefetch_files": self.prefetch_files,
+        }
+
     def _snapshot_locked(self):
         return {
             "type": "snapshot",
             "version": __version__,
-            "project": {
-                "name": os.path.basename(self.cwd) or self.cwd,
-                "cwd": self.cwd,
-                "memory_loaded": "# Project instructions" in (
-                    self.messages[0]["content"] if self.messages else ""),
-                "prefetch": self.prefetch,
-                "prefetch_files": self.prefetch_files,
-            },
+            "project": self._project_payload_locked(),
+            "mode": self.mode,
             "model": {"name": llm.MODEL, "base_url": llm.BASE_URL},
             "settings": self._settings_payload_locked(),
             "chats": self._chats_list_locked(),
@@ -439,6 +525,59 @@ class AgentSession:
                 self._emit_chats_locked()
             return active_changed
 
+    def change_cwd(self, cwd):
+        if not isinstance(cwd, str):
+            raise ValueError("مسیر پوشه باید متن باشد.")
+        raw = cwd.strip().strip('"').strip("'")
+        if not raw:
+            raise ValueError("مسیر پوشه را وارد کنید.")
+        candidate = os.path.expanduser(raw)
+        if not os.path.isabs(candidate):
+            candidate = os.path.join(self.cwd, candidate)
+        path = os.path.abspath(candidate)
+        if not os.path.isdir(path):
+            raise ValueError("پوشه پیدا نشد یا مسیر معتبر نیست.")
+        with self.lock:
+            if self.closed:
+                raise SessionBusy("سرور در حال بسته‌شدن است.")
+            if self.busy:
+                raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
+            if os.path.realpath(path) == os.path.realpath(self.cwd):
+                self.branch = _git_branch(self.cwd)
+                return self._project_payload_locked()
+            self._sync_active_locked()
+            self._persist_locked()
+            try:
+                os.chdir(path)
+            except OSError as e:
+                raise ValueError(f"تغییر پوشه ممکن نشد: {e}")
+            self.cwd = os.path.abspath(os.getcwd())
+            self.branch = _git_branch(self.cwd)
+            # Relative paths are now in a different project; drop any armed
+            # read-before-edit state so the gate cannot be bypassed by name.
+            READ_STATE.clear()
+            self.chats = {}
+            self.active_chat_id = None
+            self.messages = []
+            self.timeline = []
+            self.first_turn = True
+            self._clear_pending_locked()
+            self._load_chats_locked()
+            self._emit_locked(self._snapshot_locked())
+            return self._project_payload_locked()
+
+    def set_mode(self, mode):
+        if not isinstance(mode, str) or mode not in AGENT_MODES:
+            raise ValueError("حالت انتخاب‌شده معتبر نیست.")
+        with self.lock:
+            if self.closed:
+                raise SessionBusy("سرور در حال بسته‌شدن است.")
+            if self.busy:
+                raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
+            self.mode = mode
+            self._emit_locked({"type": "mode", "mode": mode})
+            return mode
+
     def update_settings(self, base_url=None, model=None, api_key=None,
                         clear_api_key=False):
         if not isinstance(clear_api_key, bool):
@@ -546,9 +685,14 @@ class AgentSession:
     # agent turn
     # ------------------------------------------------------------------
 
-    def start_turn(self, text):
+    def start_turn(self, text, attachments=None):
+        if text is None:
+            text = ""
+        if not isinstance(text, str):
+            raise ValueError("متن پیام باید رشته باشد.")
         text = text.strip()
-        if not text:
+        normalised_attachments = _normalise_attachments(attachments)
+        if not text and not normalised_attachments:
             raise ValueError("empty message")
         with self.lock:
             if self.closed:
@@ -558,19 +702,33 @@ class AgentSession:
             self.busy = True
             chat = self.chats[self.active_chat_id]
             if chat.get("title") == DEFAULT_CHAT_TITLE:
-                chat["title"] = _derive_title(text)
+                title_source = text or normalised_attachments[0]["name"]
+                chat["title"] = _derive_title(title_source)
             chat["updated_at"] = time.time()
-            content = text
+            parts = []
             prefetched = False
             if self.first_turn and self.prefetch:
-                content = (project_snapshot(self.cwd,
-                                            max_files=max(self.prefetch_files, 0))
-                           + "\n\n# User request\n" + text)
+                parts.append(project_snapshot(
+                    self.cwd, max_files=max(self.prefetch_files, 0)))
                 prefetched = True
+            if normalised_attachments:
+                parts.append(_format_attachments(normalised_attachments))
+            instruction = MODE_INSTRUCTIONS.get(self.mode)
+            if instruction:
+                parts.append(f"# Agent mode: {self.mode}\n{instruction}")
+            if parts:
+                content = ("\n\n".join(parts) + "\n\n# User request\n"
+                           + (text or "(see attached files)"))
+            else:
+                content = text
             self.first_turn = False
             self.messages.append({"role": "user", "content": content})
             item = {"id": self._new_id_locked(), "kind": "user",
                     "content": text, "prefetched": prefetched}
+            if normalised_attachments:
+                item["attachments"] = [
+                    {"name": att["name"], "size": att["size"]}
+                    for att in normalised_attachments]
             self.timeline.append(item)
             self._emit_locked({"type": "item", "item": copy.deepcopy(item)})
             self._emit_locked({"type": "turn_start",
@@ -889,15 +1047,17 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def _read_json(self):
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        if ctype != "application/json":
-            raise ValueError("Content-Type must be application/json")
         try:
             length = int(self.headers.get("Content-Length") or "0")
         except ValueError:
             raise ValueError("invalid Content-Length")
         if length < 0 or length > 1_000_000:
             raise ValueError("request body too large")
+        # Read the body before rejecting the content type so clients get a
+        # clean error response instead of a connection reset on Windows.
         raw = self.rfile.read(length) if length else b"{}"
+        if ctype != "application/json":
+            raise ValueError("Content-Type must be application/json")
         try:
             data = json.loads(raw.decode("utf-8") or "{}")
         except (UnicodeDecodeError, json.JSONDecodeError):
@@ -913,6 +1073,18 @@ class WebHandler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").lower()
         parsed = urlparse(origin)
         return parsed.scheme in ("http", "https") and parsed.netloc.lower() == host
+
+    def _discard_body(self):
+        """Drain a small request body before closing, avoiding TCP resets."""
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return
+        if 0 < length <= 1_000_000:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                pass
 
     # -- GET -----------------------------------------------------------
 
@@ -1000,6 +1172,7 @@ class WebHandler(BaseHTTPRequestHandler):
         path = unquote(urlparse(self.path).path)
         session = self.server.session
         if not self._origin_ok():
+            self._discard_body()
             self.close_connection = True
             self._send_error_json(403, "bad_origin", "Origin is not allowed")
             return
@@ -1011,17 +1184,23 @@ class WebHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/chat":
-            text = data.get("text")
-            if not isinstance(text, str) or not text.strip():
+            text = data.get("text", "")
+            if text is None:
+                text = ""
+            if not isinstance(text, str):
                 self._send_error_json(400, "empty_message",
-                                      "متن پیام خالی است.")
+                                      "متن پیام باید رشته باشد.")
                 return
             try:
-                session.start_turn(text)
+                session.start_turn(text, attachments=data.get("attachments"))
             except SessionBusy as e:
                 self._send_error_json(409, "busy", str(e))
             except ValueError as e:
-                self._send_error_json(400, "empty_message", str(e))
+                message = str(e)
+                code = "empty_message" if message == "empty message" else "bad_attachments"
+                if code == "empty_message":
+                    message = "متن پیام خالی است."
+                self._send_error_json(400, code, message)
             else:
                 self._send_json(202, {"ok": True})
             return
@@ -1108,6 +1287,28 @@ class WebHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json(200, {"ok": True,
                                       "active_changed": active_changed})
+            return
+
+        if path == "/api/project":
+            try:
+                project = session.change_cwd(data.get("cwd"))
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ValueError as e:
+                self._send_error_json(400, "bad_project", str(e))
+            else:
+                self._send_json(200, {"ok": True, "project": project})
+            return
+
+        if path == "/api/mode":
+            try:
+                mode = session.set_mode(data.get("mode"))
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ValueError as e:
+                self._send_error_json(400, "bad_mode", str(e))
+            else:
+                self._send_json(200, {"ok": True, "mode": mode})
             return
 
         if path == "/api/settings":

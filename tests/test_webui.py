@@ -173,10 +173,12 @@ def test_session_snapshot_first_turn_prefetch_and_timeline(tmp_path, monkeypatch
         assert snap["project"] == {
             "name": tmp_path.name,
             "cwd": str(tmp_path),
+            "branch": session.branch,
             "memory_loaded": True,
             "prefetch": True,
             "prefetch_files": 10,
         }
+        assert snap["mode"] == "build"
         assert snap["model"] == {"name": "test-model",
                                  "base_url": "https://example.test/v1"}
         assert snap["allowlist"] == []
@@ -617,6 +619,8 @@ def test_http_chat_busy_permission_compact_reset_and_origin(tmp_path, monkeypatc
                 ("/api/chats/select", {"id": active_chat}),
                 ("/api/chats/delete", {"id": active_chat}),
                 ("/api/settings", {"model": "another-model"}),
+                ("/api/mode", {"mode": "plan"}),
+                ("/api/project", {"cwd": str(tmp_path)}),
             ):
                 status, _, body = _request(server, "POST", path, payload)
                 assert status == 409, (path, status, body)
@@ -956,6 +960,136 @@ def test_timeline_tool_output_is_bounded_for_browser(tmp_path, monkeypatch):
         session.close()
 
 
+def test_session_mode_attachments_and_validation(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    seen = []
+
+    def fake_run_agent(messages, ask_user, on_event=None):
+        seen.append([m.get("content") for m in messages])
+        messages.append({"role": "assistant", "content": "انجام شد"})
+        return "انجام شد"
+
+    monkeypatch.setattr(webui, "run_agent", fake_run_agent)
+    session = webui.AgentSession(str(tmp_path), prefetch=False)
+    try:
+        q = session.subscribe()
+        q.get(timeout=2)  # snapshot
+        with pytest.raises(ValueError):
+            session.set_mode("bogus")
+        assert session.set_mode("plan") == "plan"
+        assert q.get(timeout=2) == {"type": "mode", "mode": "plan"}
+        assert session.snapshot()["mode"] == "plan"
+
+        session.start_turn("فایل را بررسی کن", attachments=[
+            {"name": "../notes.txt", "content": "محتوای یادداشت"},
+            {"name": "data.py", "content": "value = 42\n"},
+        ])
+        events = _until(q, lambda e: e["type"] == "turn_done")
+        user_item = events[0]["item"]
+        assert user_item["kind"] == "user"
+        assert user_item["content"] == "فایل را بررسی کن"
+        assert user_item["attachments"] == [
+            {"name": "notes.txt", "size": len("محتوای یادداشت")},
+            {"name": "data.py", "size": len("value = 42\n")},
+        ]
+        sent = seen[0][1]
+        assert "Plan mode" in sent
+        assert "# Attached files" in sent
+        assert "notes.txt" in sent and "محتوای یادداشت" in sent
+        assert sent.endswith("# User request\nفایل را بررسی کن")
+        assert "attachments" not in session.messages[-2]  # model gets text only
+
+        session.create_chat()
+        session.start_turn("", attachments=[{"name": "only.txt", "content": "x"}])
+        _until(q, lambda e: e["type"] == "turn_done")
+        assert seen[1][1].endswith("# User request\n(see attached files)")
+        active = session.snapshot()["active_chat_id"]
+        chat = next(c for c in session.snapshot()["chats"] if c["id"] == active)
+        assert chat["title"].startswith("only.txt")
+
+        with pytest.raises(ValueError):
+            session.start_turn("")
+        with pytest.raises(ValueError):
+            session.start_turn("x", attachments="nope")
+        with pytest.raises(ValueError):
+            session.start_turn("x", attachments=[
+                {"name": f"f{i}.txt", "content": "x"} for i in range(6)])
+        with pytest.raises(ValueError):
+            session.start_turn("x", attachments=[
+                {"name": "bin.dat", "content": "a\x00b"}])
+    finally:
+        session.close()
+
+
+def test_http_project_change_modes_attachments_and_validation(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    project_a = tmp_path / "project-a"
+    project_b = tmp_path / "project-b"
+    project_a.mkdir()
+    project_b.mkdir()
+    (project_b / "AGENTS.md").write_text(
+        "# Project instructions (AGENTS.md)\nB RULE\n", encoding="utf-8")
+    seen = []
+
+    def fake_run_agent(messages, ask_user, on_event=None):
+        seen.append([m.get("content") for m in messages])
+        messages.append({"role": "assistant", "content": "ok"})
+        return "ok"
+
+    monkeypatch.setattr(webui, "run_agent", fake_run_agent)
+    with _running_server(project_a, monkeypatch, prefetch=False) as (server, session):
+        status, _, body = _request(server, "POST", "/api/mode", {"mode": "review"})
+        assert status == 200
+        assert json.loads(body) == {"ok": True, "mode": "review"}
+        status, _, body = _request(server, "POST", "/api/mode", {"mode": "x"})
+        assert status == 400
+        assert json.loads(body)["error"] == "bad_mode"
+
+        status, _, body = _request(server, "POST", "/api/project",
+                                   {"cwd": str(project_b)})
+        assert status == 200
+        data = json.loads(body)
+        assert data["project"]["cwd"] == str(project_b)
+        assert data["project"]["name"] == "project-b"
+        assert data["project"]["memory_loaded"] is True
+        snap = session.snapshot()
+        assert snap["project"]["cwd"] == str(project_b)
+        assert snap["mode"] == "review"
+        assert len(snap["chats"]) == 1
+        assert snap["timeline"] == []
+
+        status, _, body = _request(server, "POST", "/api/project",
+                                   {"cwd": str(project_b / "missing")})
+        assert status == 400
+        assert json.loads(body)["error"] == "bad_project"
+        status, _, body = _request(server, "POST", "/api/project", {"cwd": ""})
+        assert status == 400
+        status, _, body = _request(server, "POST", "/api/project",
+                                   {"cwd": "../project-a"})
+        assert status == 200
+        assert json.loads(body)["project"]["cwd"] == str(project_a)
+
+        # Relative cwd resolves against the current project directory.
+        status, _, body = _request(server, "POST", "/api/chat", {
+            "text": "", "attachments": [{"name": "a.txt", "content": "hello"}],
+        })
+        assert status == 202
+        _wait_for(lambda: not session.snapshot()["busy"], message="turn done")
+        assert seen[-1][1].endswith("# User request\n(see attached files)")
+        snap = session.snapshot()
+        assert snap["timeline"][0]["attachments"] == [
+            {"name": "a.txt", "size": 5}]
+
+        status, _, body = _request(server, "POST", "/api/chat", {
+            "text": "x", "attachments": [{"name": "bin", "content": "a\x00b"}]})
+        assert status == 400
+        assert json.loads(body)["error"] == "bad_attachments"
+        status, _, body = _request(server, "POST", "/api/chat",
+                                   {"text": "x", "attachments": "bad"})
+        assert status == 400
+        assert json.loads(body)["error"] == "bad_attachments"
+
+
 def test_web_ui_contains_chat_list_settings_and_fixed_markdown_regex():
     root = Path(webui.STATIC_ROOT)
     html = (root / "index.html").read_text(encoding="utf-8")
@@ -968,8 +1102,26 @@ def test_web_ui_contains_chat_list_settings_and_fixed_markdown_regex():
     assert "/api/chats/select" in js
     assert "/api/chats/delete" in js
     assert "/api/settings" in js
+    # The project sidebar section was removed in favour of the composer footer.
+    assert 'id="sideProjectName"' not in html
+    assert 'id="sideProjectPath"' not in html
+    assert "sideProjectName" not in js
+    assert 'id="footerProjectName"' in html
+    assert 'id="footerBranch"' in html
+    assert 'id="footerCwd"' in html
+    assert 'id="cwdDialog"' in html
+    assert 'id="slashMenu"' in html
+    assert 'id="attachBtn"' in html
+    assert 'id="modeBtn"' in html
+    assert 'id="modelBtn"' in html
+    assert "/api/project" in js
+    assert "/api/mode" in js
+    assert "SLASH_COMMANDS" in js
     # Regression: recursion in appendInline must not share one global regex.
     assert "INLINE_PATTERN" in js
     assert "INLINE_RE" not in js
     assert ".chat-list" in css
     assert ".settings-dialog" in css
+    assert ".slash-menu" in css
+    assert ".composer-footer" in css
+    assert ".combo-menu" in css

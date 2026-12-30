@@ -13,10 +13,6 @@
     sidebarScrim: $("sidebarScrim"),
     menuBtn: $("menuBtn"),
     versionText: $("versionText"),
-    sideProjectName: $("sideProjectName"),
-    sideProjectPath: $("sideProjectPath"),
-    memoryBadge: $("memoryBadge"),
-    prefetchBadge: $("prefetchBadge"),
     ctxTotal: $("ctxTotal"),
     ctxMax: $("ctxMax"),
     ctxPercent: $("ctxPercent"),
@@ -49,6 +45,33 @@
     sendBtn: $("sendBtn"),
     composerStatus: $("composerStatus"),
     composerStatusText: $("composerStatusText"),
+    attachBtn: $("attachBtn"),
+    fileInput: $("fileInput"),
+    attachmentList: $("attachmentList"),
+    modeBtn: $("modeBtn"),
+    modeLabel: $("modeLabel"),
+    modeMenu: $("modeMenu"),
+    modeCombo: $("modeCombo"),
+    modelBtn: $("modelBtn"),
+    composerModelName: $("composerModelName"),
+    modelMenu: $("modelMenu"),
+    modelCombo: $("modelCombo"),
+    modelOptions: $("modelOptions"),
+    modelCustomForm: $("modelCustomForm"),
+    modelCustomInput: $("modelCustomInput"),
+    slashMenu: $("slashMenu"),
+    footerProjectName: $("footerProjectName"),
+    footerBranch: $("footerBranch"),
+    footerCwd: $("footerCwd"),
+    cwdBtn: $("cwdBtn"),
+    cwdDialog: $("cwdDialog"),
+    cwdForm: $("cwdForm"),
+    cwdInput: $("cwdInput"),
+    cwdCurrent: $("cwdCurrent"),
+    cwdError: $("cwdError"),
+    closeCwdBtn: $("closeCwdBtn"),
+    cancelCwdBtn: $("cancelCwdBtn"),
+    saveCwdBtn: $("saveCwdBtn"),
     toastRegion: $("toastRegion"),
     helpDialog: $("helpDialog"),
     closeHelpBtn: $("closeHelpBtn"),
@@ -74,20 +97,55 @@
     compacting: false,
     chatActionBusy: false,
     settingsSaving: false,
+    modelBusy: false,
+    modeBusy: false,
+    cwdSaving: false,
     noKeyToastShown: false,
     version: "",
-    project: { name: "mycode", cwd: "", memory_loaded: false, prefetch: true, prefetch_files: 40 },
+    project: { name: "mycode", cwd: "", branch: "", memory_loaded: false, prefetch: true, prefetch_files: 40 },
+    mode: "build",
     model: { name: "", base_url: "" },
     settings: { base_url: "", model: "", has_api_key: false, api_key_hint: "" },
     chats: [],
     activeChatId: null,
     allowlist: [],
+    attachments: [],
     timeline: [],
     pendingPermission: null,
     context: { system: 0, conversation: 0, total: 0, messages: 0, window: 128000, compact_at: 100000 },
   };
 
+  const AGENT_MODES = [
+    { id: "build", label: "سازنده", desc: "کار روی پروژه با اجازهٔ شما برای تغییرات" },
+    { id: "plan", label: "برنامه‌ریز", desc: "بررسی پروژه و ارائهٔ نقشهٔ کار بدون ویرایش فایل" },
+    { id: "review", label: "بازبینی", desc: "مرور کد و گزارش ریسک‌ها و پیشنهاد اصلاح" },
+  ];
+
+  const MODEL_PRESETS = [
+    "gpt-4o-mini",
+    "gpt-4o",
+    "gpt-4.1-mini",
+    "deepseek-chat",
+    "deepseek-reasoner",
+  ];
+
+  const SLASH_COMMANDS = [
+    { name: "/context", desc: "به‌روزرسانی نوار بودجهٔ توکن" },
+    { name: "/compact", desc: "خلاصه‌کردن پیام‌های قدیمی و آزادکردن زمینه" },
+    { name: "/new", desc: "شروع یک گفتگوی تازه" },
+    { name: "/clear", desc: "پاک‌کردن گفتگوی فعال" },
+    { name: "/settings", desc: "تغییر آدرس سرویس، مدل و کلید API" },
+    { name: "/help", desc: "بازکردن راهنمای دستورها" },
+    { name: "/exit", desc: "راهنمای بستن Web UI" },
+  ];
+
+  const MAX_ATTACHMENT_FILES = 5;
+  const MAX_ATTACHMENT_CHARS = 200000;
+  const MAX_ATTACHMENT_TOTAL = 400000;
+
   let typingEl = null;
+  let slashItems = [];
+  let slashIndex = 0;
 
   // ------------------------------------------------------------------
   // Small DOM helpers
@@ -236,6 +294,12 @@
       case "settings":
         applySettingsEvent(ev);
         break;
+      case "mode":
+        state.mode = ev.mode || "build";
+        updateSidebar();
+        renderModeMenu();
+        updateComposer();
+        break;
       default:
         break;
     }
@@ -244,7 +308,14 @@
   function applySnapshot(snap) {
     state.booted = true;
     state.version = snap.version || state.version;
-    state.project = snap.project || state.project;
+    const prevCwd = state.project && state.project.cwd;
+    const nextProject = snap.project || state.project;
+    if (prevCwd && nextProject.cwd && prevCwd !== nextProject.cwd) {
+      state.attachments = [];
+      renderAttachments();
+    }
+    state.project = nextProject;
+    if (snap.mode) state.mode = snap.mode;
     state.model = snap.model || state.model;
     state.settings = snap.settings || state.settings;
     state.chats = Array.isArray(snap.chats) ? snap.chats : state.chats;
@@ -276,19 +347,20 @@
     const p = state.project || {};
     const m = state.model || {};
     if (state.version) els.versionText.textContent = faDigits(state.version);
-    els.sideProjectName.textContent = p.name || "mycode";
     els.topProjectName.textContent = p.name || "mycode";
-    els.sideProjectPath.textContent = p.cwd || "—";
-    els.sideProjectPath.title = p.cwd || "";
-
-    els.memoryBadge.textContent = p.memory_loaded ? "AGENTS.md فعال" : "بدون AGENTS.md";
-    els.memoryBadge.dataset.state = p.memory_loaded ? "loaded" : "missing";
-    els.prefetchBadge.textContent = p.prefetch
-      ? `پیش‌بارگذاری ${faNum(p.prefetch_files || 0)} فایل`
-      : "پیش‌بارگذاری خاموش";
-    els.prefetchBadge.dataset.state = p.prefetch ? "on" : "off";
-
     els.topModelName.textContent = m.name || "—";
+
+    if (els.footerProjectName) els.footerProjectName.textContent = p.name || "mycode";
+    if (els.footerBranch) {
+      const branch = p.branch || "";
+      els.footerBranch.hidden = !branch;
+      els.footerBranch.textContent = branch;
+      els.footerBranch.title = branch ? `شاخهٔ گیت: ${branch}` : "";
+    }
+    if (els.footerCwd) {
+      els.footerCwd.textContent = p.cwd || "—";
+      els.footerCwd.title = p.cwd || "";
+    }
 
     updateContext(state.context);
     updateAllowlist();
@@ -546,6 +618,7 @@
     if (ev.context) updateContext(ev.context);
     updateSidebar();
     refreshSettingsStatus();
+    renderModelMenu();
     updateSettingsButtons();
     updateComposer();
   }
@@ -714,6 +787,415 @@
   }
 
   // ------------------------------------------------------------------
+  // Model selector, agent mode, attachments, working directory
+  // ------------------------------------------------------------------
+
+  function closeMenus() {
+    [els.modeMenu, els.modelMenu].forEach((menu) => { if (menu) menu.hidden = true; });
+    [els.modeBtn, els.modelBtn].forEach((btn) => {
+      if (btn) btn.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  function modeLabelFor(id) {
+    const found = AGENT_MODES.find((m) => m.id === id);
+    return found ? found.label : (AGENT_MODES[0].label);
+  }
+
+  function renderModeMenu() {
+    if (!els.modeMenu) return;
+    els.modeMenu.textContent = "";
+    const blocked = !state.connected || !state.booted || state.busy
+      || state.compacting || state.chatActionBusy || state.modeBusy;
+    AGENT_MODES.forEach((mode) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "combo-option mode-option";
+      btn.dataset.mode = mode.id;
+      btn.setAttribute("role", "option");
+      const active = state.mode === mode.id;
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+      if (active) btn.dataset.active = "true";
+      btn.disabled = blocked;
+      const copy = span("mode-option-text");
+      copy.append(
+        span("combo-option-name", mode.label),
+        span("mode-option-desc", mode.desc)
+      );
+      btn.append(copy, span("combo-check", active ? "✓" : ""));
+      btn.addEventListener("click", () => changeMode(mode.id));
+      els.modeMenu.appendChild(btn);
+    });
+  }
+
+  function renderModelMenu() {
+    if (!els.modelOptions) return;
+    els.modelOptions.textContent = "";
+    const current = state.model.name || state.settings.model || "";
+    const names = [];
+    if (current) names.push(current);
+    MODEL_PRESETS.forEach((name) => {
+      if (!names.includes(name)) names.push(name);
+    });
+    const blocked = !state.connected || !state.booted || state.busy
+      || state.compacting || state.chatActionBusy || state.modelBusy;
+    names.forEach((name) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "combo-option";
+      btn.dataset.model = name;
+      btn.setAttribute("role", "option");
+      const active = name === current;
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+      if (active) btn.dataset.active = "true";
+      btn.disabled = blocked;
+      const label = span("combo-option-name", name);
+      label.dir = "ltr";
+      btn.append(label, span("combo-check", active ? "✓" : ""));
+      btn.addEventListener("click", () => changeModel(name));
+      els.modelOptions.appendChild(btn);
+    });
+    if (els.modelCustomInput) {
+      els.modelCustomInput.disabled = blocked;
+      els.modelCustomInput.value = "";
+    }
+    if (els.modelCustomForm) {
+      els.modelCustomForm.querySelector("button").disabled = blocked;
+    }
+  }
+
+  async function changeModel(rawName) {
+    const name = String(rawName || "").trim();
+    if (!name) {
+      toast("نام مدل را وارد کنید.", "warn");
+      return;
+    }
+    const current = state.model.name || state.settings.model || "";
+    if (name === current) {
+      closeMenus();
+      return;
+    }
+    if (!state.connected || !state.booted) {
+      toast("ارتباط با سرور برقرار نیست.", "error");
+      return;
+    }
+    if (state.busy || state.compacting || state.chatActionBusy || state.modelBusy) {
+      toast("تا پایان کار فعلی صبر کنید.", "info");
+      return;
+    }
+    state.modelBusy = true;
+    closeMenus();
+    updateComposer();
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: name }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "تغییر مدل ناموفق بود.");
+      applySettingsEvent(data);
+      toast(`مدل به ${(data.model && data.model.name) || name} تغییر کرد.`, "good");
+    } catch (err) {
+      toast(err.message || "تغییر مدل ناموفق بود.", "error");
+    } finally {
+      state.modelBusy = false;
+      updateComposer();
+    }
+  }
+
+  async function changeMode(mode) {
+    if (mode === state.mode) {
+      closeMenus();
+      return;
+    }
+    if (state.busy || state.compacting || state.chatActionBusy || state.modeBusy) {
+      toast("تا پایان کار فعلی صبر کنید.", "info");
+      return;
+    }
+    if (!state.connected || !state.booted) {
+      toast("ارتباط با سرور برقرار نیست.", "error");
+      return;
+    }
+    state.modeBusy = true;
+    closeMenus();
+    updateComposer();
+    try {
+      const res = await fetch("/api/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "تغییر حالت ناموفق بود.");
+      state.mode = data.mode || mode;
+      renderModeMenu();
+      updateComposer();
+      toast(`حالت ایجنت: ${modeLabelFor(state.mode)}`, "good");
+    } catch (err) {
+      toast(err.message || "تغییر حالت ناموفق بود.", "error");
+    } finally {
+      state.modeBusy = false;
+      updateComposer();
+    }
+  }
+
+  function renderAttachments() {
+    if (!els.attachmentList) return;
+    els.attachmentList.textContent = "";
+    const list = state.attachments || [];
+    els.attachmentList.hidden = list.length === 0;
+    list.forEach((att) => {
+      const chip = div("attachment-chip");
+      const name = span("attachment-name", att.name || "file");
+      name.dir = "ltr";
+      name.title = att.name || "";
+      const size = span("attachment-size", `${faNum(att.size || 0)} کاراکتر`);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "attachment-remove";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `حذف ضمیمهٔ ${att.name || "فایل"}`);
+      remove.addEventListener("click", () => {
+        state.attachments = state.attachments.filter((a) => a.id !== att.id);
+        renderAttachments();
+        updateComposer();
+        if (canSend()) els.promptInput.focus();
+      });
+      chip.append(name, size, remove);
+      els.attachmentList.appendChild(chip);
+    });
+  }
+
+  function readFileText(file) {
+    if (typeof file.text === "function") return file.text();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(reader.error || new Error("read failed"));
+      reader.readAsText(file);
+    });
+  }
+
+  async function addFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    if (!state.connected || !state.booted) {
+      toast("ارتباط با سرور برقرار نیست.", "error");
+      return;
+    }
+    let total = state.attachments.reduce((sum, att) => sum + att.content.length, 0);
+    for (const file of files) {
+      if (state.attachments.length >= MAX_ATTACHMENT_FILES) {
+        toast(`حداکثر ${faNum(MAX_ATTACHMENT_FILES)} فایل می‌توانید ضمیمه کنید.`, "warn", 4500);
+        break;
+      }
+      if (file.size > 1000000) {
+        toast(`فایل «${file.name}» برای ضمیمه‌کردن خیلی بزرگ است.`, "error", 4500);
+        continue;
+      }
+      try {
+        const content = await readFileText(file);
+        if (content.includes("\0")) {
+          toast(`فایل «${file.name}» متنی نیست و ضمیمه نشد.`, "error", 4500);
+          continue;
+        }
+        if (content.length > MAX_ATTACHMENT_CHARS) {
+          toast(`فایل «${file.name}» بیش از ${faNum(MAX_ATTACHMENT_CHARS)} کاراکتر دارد.`, "error", 4500);
+          continue;
+        }
+        if (total + content.length > MAX_ATTACHMENT_TOTAL) {
+          toast("حجم مجموع فایل‌های ضمیمه بیش از حد مجاز است.", "warn", 4500);
+          break;
+        }
+        total += content.length;
+        state.attachments.push({
+          id: `a${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          name: file.name || "file.txt",
+          content,
+          size: content.length,
+        });
+      } catch (_) {
+        toast(`خواندن فایل «${file.name}» ممکن نشد.`, "error", 4500);
+      }
+    }
+    renderAttachments();
+    updateComposer();
+    if (canSend()) els.promptInput.focus();
+  }
+
+  function showCwdError(message) {
+    if (!els.cwdError) return;
+    if (!message) {
+      els.cwdError.hidden = true;
+      els.cwdError.textContent = "";
+      return;
+    }
+    els.cwdError.hidden = false;
+    els.cwdError.textContent = message;
+  }
+
+  function openCwdDialog() {
+    if (!els.cwdDialog) return;
+    if (!state.connected || !state.booted) {
+      toast("ارتباط با سرور برقرار نیست.", "error");
+      return;
+    }
+    if (state.busy || state.compacting || state.cwdSaving) {
+      toast("تا پایان کار فعلی صبر کنید.", "info");
+      return;
+    }
+    if (els.cwdCurrent) els.cwdCurrent.textContent = (state.project && state.project.cwd) || "—";
+    if (els.cwdInput) els.cwdInput.value = (state.project && state.project.cwd) || "";
+    showCwdError("");
+    if (typeof els.cwdDialog.showModal === "function") {
+      if (!els.cwdDialog.open) els.cwdDialog.showModal();
+    } else {
+      els.cwdDialog.setAttribute("open", "");
+    }
+    if (els.cwdInput) {
+      els.cwdInput.focus();
+      els.cwdInput.select();
+    }
+  }
+
+  function closeCwdDialog() {
+    if (!els.cwdDialog) return;
+    if (typeof els.cwdDialog.close === "function") {
+      if (els.cwdDialog.open) els.cwdDialog.close();
+    } else {
+      els.cwdDialog.removeAttribute("open");
+    }
+  }
+
+  async function changeCwd(ev) {
+    if (ev) ev.preventDefault();
+    if (state.cwdSaving) return;
+    const cwd = String(els.cwdInput ? els.cwdInput.value : "").trim();
+    if (!cwd) {
+      showCwdError("مسیر پوشه را وارد کنید.");
+      if (els.cwdInput) els.cwdInput.focus();
+      return;
+    }
+    if (!state.connected || !state.booted) {
+      showCwdError("ارتباط با سرور برقرار نیست.");
+      return;
+    }
+    state.cwdSaving = true;
+    showCwdError("");
+    updateComposer();
+    try {
+      const res = await fetch("/api/project", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "تغییر پوشه ناموفق بود.");
+      if (data.project) {
+        state.project = data.project;
+        updateSidebar();
+      }
+      closeCwdDialog();
+      toast("پوشهٔ کاری تغییر کرد.", "good");
+    } catch (err) {
+      showCwdError(err.message || "تغییر پوشه ناموفق بود.");
+    } finally {
+      state.cwdSaving = false;
+      updateComposer();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Slash command menu
+  // ------------------------------------------------------------------
+
+  function hideSlashMenu() {
+    if (!els.slashMenu) return;
+    els.slashMenu.hidden = true;
+    els.slashMenu.textContent = "";
+    slashItems = [];
+    slashIndex = 0;
+    if (els.promptInput) els.promptInput.setAttribute("aria-expanded", "false");
+  }
+
+  function slashMatches() {
+    const value = els.promptInput.value || "";
+    const match = /^\/([^\s]*)$/.exec(value);
+    if (!match) return null;
+    const query = match[1].toLowerCase();
+    return SLASH_COMMANDS.filter((cmd) => cmd.name.slice(1).toLowerCase().startsWith(query));
+  }
+
+  function highlightSlash() {
+    if (!els.slashMenu) return;
+    els.slashMenu.querySelectorAll(".slash-item").forEach((node, idx) => {
+      const active = idx === slashIndex;
+      node.dataset.active = active ? "true" : "false";
+      node.setAttribute("aria-selected", active ? "true" : "false");
+      if (active && typeof node.scrollIntoView === "function") {
+        node.scrollIntoView({ block: "nearest" });
+      }
+    });
+  }
+
+  function renderSlashMenu() {
+    if (!els.slashMenu) return;
+    const canShow = state.connected && state.booted && !state.busy && !state.compacting;
+    const matches = canShow ? slashMatches() : null;
+    if (!matches || matches.length === 0) {
+      hideSlashMenu();
+      return;
+    }
+    slashItems = matches;
+    if (slashIndex >= slashItems.length) slashIndex = 0;
+    els.slashMenu.textContent = "";
+    matches.forEach((cmd, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "slash-item";
+      btn.dataset.command = cmd.name;
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", idx === slashIndex ? "true" : "false");
+      if (idx === slashIndex) btn.dataset.active = "true";
+      const name = span("slash-name", cmd.name);
+      name.dir = "ltr";
+      const desc = span("slash-desc", cmd.desc);
+      btn.append(name, desc);
+      btn.addEventListener("pointerdown", (e) => e.preventDefault());
+      btn.addEventListener("click", () => selectSlash(idx, true));
+      btn.addEventListener("mouseenter", () => {
+        slashIndex = idx;
+        highlightSlash();
+      });
+      els.slashMenu.appendChild(btn);
+    });
+    els.slashMenu.hidden = false;
+    els.promptInput.setAttribute("aria-expanded", "true");
+  }
+
+  async function selectSlash(index, execute) {
+    const cmd = slashItems[index];
+    if (!cmd) return;
+    if (execute) {
+      hideSlashMenu();
+      els.promptInput.value = "";
+      autoResize();
+      await handleSlashCommand(cmd.name);
+      updateComposer();
+      if (canSend()) els.promptInput.focus();
+      return;
+    }
+    els.promptInput.value = `${cmd.name} `;
+    hideSlashMenu();
+    autoResize();
+    updateComposer();
+    els.promptInput.focus();
+    const len = els.promptInput.value.length;
+    els.promptInput.setSelectionRange(len, len);
+  }
+
+  // ------------------------------------------------------------------
   // Composer + commands
   // ------------------------------------------------------------------
 
@@ -758,9 +1240,10 @@
       ? "ارتباط با سرور برقرار نیست…"
       : state.busy
         ? "ایجنت در حال کار است… می‌توانید پیام بعدی را بنویسید"
-        : "چه کاری برایتان انجام دهم؟ مثلاً: باگ utils.py را پیدا و رفع کن…";
+        : "هر کاری هست بپرس، برای دیدن دستورها / را تایپ کنید…";
 
-    els.sendBtn.disabled = !(canSend() && els.promptInput.value.trim().length > 0);
+    const hasDraft = els.promptInput.value.trim().length > 0 || state.attachments.length > 0;
+    els.sendBtn.disabled = !(canSend() && hasDraft);
     const blockTools = !editable || state.busy || state.compacting;
     const blockChats = blockTools || state.chatActionBusy;
     els.compactBtn.disabled = blockTools;
@@ -769,6 +1252,24 @@
     els.newChatBtn.disabled = blockChats;
     if (els.newChatMiniBtn) els.newChatMiniBtn.disabled = blockChats;
     setChatControlsDisabled(blockChats);
+
+    if (els.modeLabel) els.modeLabel.textContent = modeLabelFor(state.mode);
+    if (els.composerModelName) {
+      const modelName = (state.model && state.model.name) || (state.settings && state.settings.model) || "—";
+      els.composerModelName.textContent = modelName;
+      if (els.modelBtn) {
+        const baseUrl = (state.model && state.model.base_url) || (state.settings && state.settings.base_url) || "";
+        els.modelBtn.title = baseUrl ? `${modelName} — ${baseUrl}` : modelName;
+      }
+    }
+    if (els.modeBtn) els.modeBtn.disabled = !editable;
+    if (els.modelBtn) els.modelBtn.disabled = !editable;
+    if (els.attachBtn) els.attachBtn.disabled = blockTools;
+    if (els.cwdBtn) els.cwdBtn.disabled = blockTools || state.chatActionBusy || state.cwdSaving;
+    if (els.modelCustomInput) els.modelCustomInput.disabled = blockTools || state.modelBusy;
+
+    if (blockTools) closeMenus();
+    if (blockTools) hideSlashMenu();
 
     document.querySelectorAll(".suggestion").forEach((btn) => {
       btn.disabled = !canSend();
@@ -812,9 +1313,11 @@
 
   async function submitPrompt() {
     const text = els.promptInput.value.trim();
-    if (!text || !canSend()) return;
+    const attachments = state.attachments.map(({ name, content }) => ({ name, content }));
+    if ((!text && !attachments.length) || !canSend()) return;
 
-    if (text.startsWith("/")) {
+    if (text.startsWith("/") && !attachments.length) {
+      hideSlashMenu();
       els.promptInput.value = "";
       autoResize();
       await handleSlashCommand(text);
@@ -824,16 +1327,19 @@
     }
 
     state.submitting = true;
+    hideSlashMenu();
     updateComposer();
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, attachments }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || "ارسال پیام ناموفق بود.");
       els.promptInput.value = "";
+      state.attachments = [];
+      renderAttachments();
       autoResize();
       scrollToBottom(true);
     } catch (err) {
@@ -1062,7 +1568,19 @@
   function userElement(item) {
     const wrap = div("msg msg-user");
     wrap.dataset.itemId = item.id;
-    const bubble = div("bubble-user", item.content || "");
+    const bubble = div("bubble-user");
+    if (item.content) bubble.appendChild(div("user-text", item.content));
+    if (Array.isArray(item.attachments) && item.attachments.length) {
+      const list = div("user-attachments");
+      item.attachments.forEach((att) => {
+        const chip = div("user-attachment");
+        const name = span("user-attachment-name", att.name || "file");
+        name.dir = "ltr";
+        chip.append(name, span("user-attachment-size", `${faNum(att.size || 0)} کاراکتر`));
+        list.appendChild(chip);
+      });
+      bubble.appendChild(list);
+    }
     if (item.prefetched) bubble.appendChild(div("user-meta", "درخت پروژه به این پیام ضمیمه شد"));
     wrap.appendChild(bubble);
     return wrap;
@@ -1525,6 +2043,7 @@
     updateSidebar();
     renderChatList();
     refreshSettingsStatus();
+    renderAttachments();
     renderChat();
     updateComposer();
   }
@@ -1567,13 +2086,103 @@
       });
     }
 
+    if (els.cwdBtn) els.cwdBtn.addEventListener("click", openCwdDialog);
+    if (els.closeCwdBtn) els.closeCwdBtn.addEventListener("click", closeCwdDialog);
+    if (els.cancelCwdBtn) els.cancelCwdBtn.addEventListener("click", closeCwdDialog);
+    if (els.cwdForm) els.cwdForm.addEventListener("submit", changeCwd);
+    if (els.cwdDialog) {
+      els.cwdDialog.addEventListener("click", (e) => {
+        if (e.target === els.cwdDialog) closeCwdDialog();
+      });
+    }
+
+    if (els.attachBtn && els.fileInput) {
+      els.attachBtn.addEventListener("click", () => els.fileInput.click());
+      els.fileInput.addEventListener("change", () => {
+        const files = Array.from(els.fileInput.files || []);
+        els.fileInput.value = "";
+        addFiles(files);
+      });
+    }
+    if (els.composer) {
+      ["dragenter", "dragover"].forEach((evt) => {
+        els.composer.addEventListener(evt, (e) => {
+          if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+          e.preventDefault();
+          els.composer.classList.add("is-dragover");
+        });
+      });
+      els.composer.addEventListener("dragleave", (e) => {
+        if (!els.composer.contains(e.relatedTarget)) els.composer.classList.remove("is-dragover");
+      });
+      els.composer.addEventListener("drop", (e) => {
+        if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+        e.preventDefault();
+        els.composer.classList.remove("is-dragover");
+        addFiles(e.dataTransfer.files);
+      });
+    }
+
+    const toggleCombo = (which) => {
+      const menu = which === "mode" ? els.modeMenu : els.modelMenu;
+      const btn = which === "mode" ? els.modeBtn : els.modelBtn;
+      const otherMenu = which === "mode" ? els.modelMenu : els.modeMenu;
+      const otherBtn = which === "mode" ? els.modelBtn : els.modeBtn;
+      if (!menu || !btn) return;
+      if (otherMenu) otherMenu.hidden = true;
+      if (otherBtn) otherBtn.setAttribute("aria-expanded", "false");
+      const opening = menu.hidden;
+      if (opening) {
+        if (which === "mode") renderModeMenu();
+        else renderModelMenu();
+      }
+      menu.hidden = !opening;
+      btn.setAttribute("aria-expanded", opening ? "true" : "false");
+      if (opening) {
+        const first = menu.querySelector("button:not(:disabled)");
+        if (first) first.focus();
+      }
+    };
+    if (els.modeBtn) els.modeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleCombo("mode");
+    });
+    if (els.modelBtn) els.modelBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleCombo("model");
+    });
+    if (els.modelCustomForm) {
+      const applyCustomModel = () => {
+        const value = els.modelCustomInput ? els.modelCustomInput.value : "";
+        changeModel(value);
+      };
+      const applyBtn = els.modelCustomForm.querySelector("button");
+      if (applyBtn) applyBtn.addEventListener("click", applyCustomModel);
+      if (els.modelCustomInput) {
+        els.modelCustomInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.isComposing) {
+            e.preventDefault();
+            applyCustomModel();
+          }
+        });
+      }
+    }
+    if (els.modeMenu) els.modeMenu.addEventListener("click", (e) => e.stopPropagation());
+    if (els.modelMenu) els.modelMenu.addEventListener("click", (e) => e.stopPropagation());
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest || !e.target.closest(".combo")) closeMenus();
+    });
+
     els.menuBtn.addEventListener("click", () => {
       if (els.sidebar.classList.contains("open")) closeSidebar();
       else openSidebar();
     });
     els.sidebarScrim.addEventListener("click", closeSidebar);
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && els.sidebar.classList.contains("open")) closeSidebar();
+      if (e.key === "Escape") {
+        closeMenus();
+        if (els.sidebar.classList.contains("open")) closeSidebar();
+      }
       handlePermissionShortcut(e);
     });
 
@@ -1589,12 +2198,49 @@
     els.promptInput.addEventListener("input", () => {
       autoResize();
       updateComposer();
+      renderSlashMenu();
     });
     els.promptInput.addEventListener("keydown", (e) => {
+      const slashOpen = els.slashMenu && !els.slashMenu.hidden && slashItems.length > 0;
+      if (slashOpen) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          slashIndex = (slashIndex + 1) % slashItems.length;
+          highlightSlash();
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          slashIndex = (slashIndex - 1 + slashItems.length) % slashItems.length;
+          highlightSlash();
+          return;
+        }
+        if (e.key === "Tab") {
+          e.preventDefault();
+          selectSlash(slashIndex, false);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          hideSlashMenu();
+          return;
+        }
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          selectSlash(slashIndex, true);
+          return;
+        }
+      }
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         els.composer.requestSubmit();
       }
+    });
+    els.promptInput.addEventListener("blur", () => {
+      window.setTimeout(() => {
+        if (document.activeElement !== els.promptInput) hideSlashMenu();
+      }, 120);
     });
     els.sendBtn.disabled = true;
   }
