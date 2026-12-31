@@ -4,13 +4,21 @@ import fnmatch
 import os
 import re
 
+from .paths import is_sensitive, project_root
+
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "dist", "build"}
 
 
-def _walk(root="."):
+def _walk(root=None):
+    root = root or project_root()
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        # Never descend into symlinked dirs (they can escape the project)
+        # or secret dirs; sensitive files never appear in search results.
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS
+                       and not os.path.islink(os.path.join(dirpath, d))]
         for f in filenames:
+            if is_sensitive(os.path.join(dirpath, f)):
+                continue
             # Forward-slash relative paths on every OS, so patterns like
             # '**/*.py' and output like 'src/app.py' behave the same everywhere.
             rel = os.path.relpath(os.path.join(dirpath, f), root)
@@ -19,7 +27,7 @@ def _walk(root="."):
 
 def glob_files(pattern):
     hits = [p for p in _walk() if fnmatch.fnmatch(p, pattern)]
-    hits.sort(key=os.path.getmtime, reverse=True)  # newest first: the file
+    hits.sort(key=lambda p: os.path.getmtime(os.path.join(project_root(), p)), reverse=True)  # newest first: the file
     shown = hits[:100]  # you touched last matters
     note = f"\n… {len(hits) - 100} more (narrow the pattern)" \
         if len(hits) > 100 else ""
@@ -36,7 +44,7 @@ def grep_search(pattern, glob="*"):
         if not fnmatch.fnmatch(os.path.basename(p), glob):
             continue
         try:
-            with open(p, encoding="utf-8", errors="replace") as f:
+            with open(os.path.join(project_root(), p), encoding="utf-8", errors="replace") as f:
                 for i, line in enumerate(f, 1):
                     if rx.search(line):
                         out.append(f"{p}:{i}: {line.rstrip()[:200]}")
