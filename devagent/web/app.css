@@ -3276,3 +3276,117 @@ kbd {
 
 .usage-line { font-size: 12px; opacity: .65; margin-top: 6px; }
 .msg-streaming .stream-card { white-space: pre-wrap; }
+
+/* Project settings page section (rules + hooks) and checkpoints */
+.settings-dialog-wide { width: min(820px, 96vw); }
+.project-settings {
+  border-top: 1px dashed var(--line);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.project-settings h3 { margin: 0; font-size: 0.95rem; }
+.project-settings h4 { margin: 8px 0 0; font-size: 0.82rem; color: var(--ink-soft); }
+.rule-list, .hook-list { display: flex; flex-direction: column; gap: 6px; }
+.rule-row, .hook-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.rule-row select, .rule-row input, .hook-row input {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 0.76rem;
+  outline: none;
+}
+.rule-row select:focus, .rule-row input:focus, .hook-row input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.rule-pattern, .hook-command { flex: 1 1 220px; font-family: var(--font-mono); }
+.hook-matcher { flex: 0 1 150px; font-family: var(--font-mono); }
+.hook-timeout { width: 72px; font-family: var(--font-mono); }
+.row-remove-btn {
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--danger);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+.project-settings-actions { display: flex; justify-content: flex-end; }
+.checkpoint-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-inline-end: 2px;
+  scrollbar-width: thin;
+}
+.checkpoint-item {
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.045);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.checkpoint-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.checkpoint-id {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  direction: ltr;
+  color: var(--forest-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.checkpoint-rollback-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.07);
+  color: #f3eddf;
+  border-radius: 9px;
+  padding: 3px 10px;
+  font-size: 0.7rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.checkpoint-rollback-btn:hover:not(:disabled) {
+  background: rgba(255, 107, 61, 0.2);
+  border-color: rgba(255, 107, 61, 0.36);
+}
+.checkpoint-rollback-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.checkpoint-label {
+  font-size: 0.72rem;
+  color: var(--forest-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.checkpoint-meta { font-size: 0.66rem; color: var(--forest-muted); }
+.checkpoint-files {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  color: var(--forest-muted);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.checkpoint-note {
+  margin: 8px 0 0;
+  font-size: 0.66rem;
+  line-height: 1.8;
+  color: var(--forest-muted);
+}

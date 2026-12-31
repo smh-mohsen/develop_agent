@@ -89,6 +89,17 @@
     closeSettingsBtn: $("closeSettingsBtn"),
     cancelSettingsBtn: $("cancelSettingsBtn"),
     saveSettingsBtn: $("saveSettingsBtn"),
+    checkpointList: $("checkpointList"),
+    refreshCheckpointsBtn: $("refreshCheckpointsBtn"),
+    projectSettingsStatus: $("projectSettingsStatus"),
+    ruleList: $("ruleList"),
+    addRuleBtn: $("addRuleBtn"),
+    preHookList: $("preHookList"),
+    addPreHookBtn: $("addPreHookBtn"),
+    postHookList: $("postHookList"),
+    addPostHookBtn: $("addPostHookBtn"),
+    projectSettingsError: $("projectSettingsError"),
+    saveProjectSettingsBtn: $("saveProjectSettingsBtn"),
   };
 
   const state = {
@@ -99,6 +110,9 @@
     compacting: false,
     chatActionBusy: false,
     settingsSaving: false,
+    projectSettingsSaving: false,
+    checkpointBusy: false,
+    checkpoints: [],
     modelBusy: false,
     modeBusy: false,
     cwdSaving: false,
@@ -136,7 +150,8 @@
     { name: "/compact", desc: "خلاصه‌کردن پیام‌های قدیمی و آزادکردن زمینه" },
     { name: "/new", desc: "شروع یک گفتگوی تازه" },
     { name: "/clear", desc: "پاک‌کردن گفتگوی فعال" },
-    { name: "/settings", desc: "تغییر آدرس سرویس، مدل و کلید API" },
+    { name: "/settings", desc: "تغییر آدرس سرویس، مدل، کلید API، قوانین و قلاب‌ها" },
+    { name: "/checkpoints", desc: "نمایش نقطه‌های بازگشت این گفتگو" },
     { name: "/help", desc: "بازکردن راهنمای دستورها" },
     { name: "/exit", desc: "راهنمای بستن Web UI" },
   ];
@@ -278,14 +293,18 @@
         state.busy = false;
         if (ev.context) updateContext(ev.context);
         if (ev.allowlist) applyAllowlist(ev.allowlist);
+        if (ev.checkpoints) state.checkpoints = ev.checkpoints;
         touchActiveChat();
         updateComposer();
+        renderCheckpoints();
         renderTyping();
         break;
       case "turn_error":
         clearStreamEl();
         state.busy = false;
         if (ev.context) updateContext(ev.context);
+        if (ev.checkpoints) state.checkpoints = ev.checkpoints;
+        renderCheckpoints();
         touchActiveChat();
         updateComposer();
         renderTyping();
@@ -303,6 +322,13 @@
         break;
       case "settings":
         applySettingsEvent(ev);
+        break;
+      case "project_settings":
+        renderProjectSettings(ev);
+        break;
+      case "checkpoints":
+        state.checkpoints = Array.isArray(ev.checkpoints) ? ev.checkpoints : [];
+        renderCheckpoints();
         break;
       case "mode":
         state.mode = ev.mode || "build";
@@ -331,6 +357,7 @@
     state.chats = Array.isArray(snap.chats) ? snap.chats : state.chats;
     state.activeChatId = snap.active_chat_id || state.activeChatId;
     state.allowlist = Array.isArray(snap.allowlist) ? snap.allowlist : [];
+    state.checkpoints = Array.isArray(snap.checkpoints) ? snap.checkpoints : [];
     state.busy = !!snap.busy;
     state.timeline = Array.isArray(snap.timeline) ? snap.timeline : [];
     state.pendingPermission = snap.pending_permission || null;
@@ -646,6 +673,10 @@
       els.saveSettingsBtn.textContent = state.settingsSaving ? "در حال ذخیره…" : "ذخیرهٔ تنظیمات";
     }
     if (els.settingsBtn) els.settingsBtn.disabled = !state.connected || !state.booted;
+    if (els.saveProjectSettingsBtn) {
+      els.saveProjectSettingsBtn.disabled = state.projectSettingsSaving
+        || !state.connected || state.busy || state.compacting;
+    }
   }
 
   function applySettingsEvent(ev) {
@@ -670,6 +701,7 @@
     showSettingsError("");
     refreshSettingsStatus();
     updateSettingsButtons();
+    loadProjectSettings();
     if (typeof els.settingsDialog.showModal === "function") {
       if (!els.settingsDialog.open) els.settingsDialog.showModal();
     } else {
@@ -738,6 +770,265 @@
       state.settingsSaving = false;
       updateSettingsButtons();
       updateComposer();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Project settings page section (rules + hooks in .devagent/settings.json)
+  // ------------------------------------------------------------------
+
+  function showProjectSettingsError(message) {
+    if (!els.projectSettingsError) return;
+    els.projectSettingsError.hidden = !message;
+    els.projectSettingsError.textContent = message || "";
+  }
+
+  function removeRowButton(row, label) {
+    const btn = el("button", "row-remove-btn", "حذف");
+    btn.type = "button";
+    btn.setAttribute("aria-label", label);
+    btn.addEventListener("click", () => row.remove());
+    return btn;
+  }
+
+  function addRuleRow(rule) {
+    if (!els.ruleList) return;
+    const row = div("rule-row");
+    const effect = document.createElement("select");
+    effect.className = "rule-effect";
+    effect.setAttribute("aria-label", "اثر قانون");
+    [["allow", "اجازه"], ["ask", "بپرس"], ["deny", "رد کن"]].forEach(([value, label]) => {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = label;
+      effect.appendChild(opt);
+    });
+    effect.value = ["allow", "ask", "deny"].includes(rule && rule.effect) ? rule.effect : "ask";
+    const pattern = document.createElement("input");
+    pattern.className = "rule-pattern";
+    pattern.type = "text";
+    pattern.dir = "ltr";
+    pattern.spellcheck = false;
+    pattern.autocomplete = "off";
+    pattern.placeholder = "Bash(npm test:*)";
+    pattern.setAttribute("aria-label", "الگوی قانون");
+    pattern.value = (rule && rule.pattern) || "";
+    row.append(effect, pattern, removeRowButton(row, "حذف قانون"));
+    els.ruleList.appendChild(row);
+  }
+
+  function addHookRow(list, hook) {
+    if (!list) return;
+    const row = div("hook-row");
+    const matcher = document.createElement("input");
+    matcher.className = "hook-matcher";
+    matcher.type = "text";
+    matcher.dir = "ltr";
+    matcher.spellcheck = false;
+    matcher.autocomplete = "off";
+    matcher.placeholder = "run_bash";
+    matcher.setAttribute("aria-label", "تطبیق‌دهندهٔ ابزار");
+    matcher.value = (hook && hook.matcher) || "";
+    const command = document.createElement("input");
+    command.className = "hook-command";
+    command.type = "text";
+    command.dir = "ltr";
+    command.spellcheck = false;
+    command.autocomplete = "off";
+    command.placeholder = "python check.py";
+    command.setAttribute("aria-label", "دستور قلاب");
+    command.value = (hook && hook.command) || "";
+    const timeout = document.createElement("input");
+    timeout.className = "hook-timeout";
+    timeout.type = "number";
+    timeout.min = "1";
+    timeout.max = "120";
+    timeout.dir = "ltr";
+    timeout.setAttribute("aria-label", "مهلت قلاب (ثانیه)");
+    timeout.title = "مهلت (ثانیه)";
+    timeout.value = (hook && hook.timeout_s) || 10;
+    row.append(matcher, command, timeout, removeRowButton(row, "حذف قلاب"));
+    list.appendChild(row);
+  }
+
+  function renderProjectSettings(data) {
+    const settings = (data && data.settings) || {};
+    const rules = (settings.permissions && settings.permissions.rules) || [];
+    const hooks = settings.hooks || {};
+    if (els.ruleList) els.ruleList.textContent = "";
+    rules.forEach(addRuleRow);
+    if (els.preHookList) els.preHookList.textContent = "";
+    (hooks.pre_tool || []).forEach((hook) => addHookRow(els.preHookList, hook));
+    if (els.postHookList) els.postHookList.textContent = "";
+    (hooks.post_tool || []).forEach((hook) => addHookRow(els.postHookList, hook));
+    if (els.projectSettingsStatus) {
+      els.projectSettingsStatus.textContent = data && data.exists
+        ? "فایل موجود است و مقادیر زیر از همان خوانده شده‌اند."
+        : "هنوز فایلی ساخته نشده است؛ با ذخیرهٔ این بخش ساخته می‌شود.";
+    }
+    showProjectSettingsError(data && data.error
+      ? `فایل فعلی معتبر نیست: ${data.error} — با ذخیرهٔ این بخش، فایل معتبر جای آن را می‌گیرد.`
+      : "");
+  }
+
+  async function loadProjectSettings() {
+    try {
+      const res = await fetch("/api/project-settings", { headers: { Accept: "application/json" } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "خواندن تنظیمات پروژه ناموفق بود.");
+      renderProjectSettings(data);
+    } catch (err) {
+      showProjectSettingsError(err.message || "خواندن تنظیمات پروژه ناموفق بود.");
+    }
+  }
+
+  function collectHooks(list) {
+    if (!list) return [];
+    return Array.from(list.querySelectorAll(".hook-row")).map((row) => ({
+      matcher: row.querySelector(".hook-matcher").value.trim(),
+      command: row.querySelector(".hook-command").value.trim(),
+      timeout_s: Number(row.querySelector(".hook-timeout").value) || 10,
+    }));
+  }
+
+  async function saveProjectSettings() {
+    if (state.projectSettingsSaving) return;
+    if (!state.connected) {
+      showProjectSettingsError("ارتباط با سرور برقرار نیست.");
+      return;
+    }
+    const rules = els.ruleList
+      ? Array.from(els.ruleList.querySelectorAll(".rule-row")).map((row) => ({
+          effect: row.querySelector(".rule-effect").value,
+          pattern: row.querySelector(".rule-pattern").value.trim(),
+        }))
+      : [];
+    const payload = {
+      settings: {
+        permissions: { rules },
+        hooks: {
+          pre_tool: collectHooks(els.preHookList),
+          post_tool: collectHooks(els.postHookList),
+        },
+      },
+    };
+    state.projectSettingsSaving = true;
+    showProjectSettingsError("");
+    if (els.saveProjectSettingsBtn) {
+      els.saveProjectSettingsBtn.disabled = true;
+      els.saveProjectSettingsBtn.textContent = "در حال ذخیره…";
+    }
+    try {
+      const res = await fetch("/api/project-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "ذخیرهٔ قوانین و قلاب‌ها ناموفق بود.");
+      renderProjectSettings(data);
+      toast("قوانین و قلاب‌های پروژه ذخیره شد.", "good");
+    } catch (err) {
+      showProjectSettingsError(err.message || "ذخیرهٔ قوانین و قلاب‌ها ناموفق بود.");
+    } finally {
+      state.projectSettingsSaving = false;
+      if (els.saveProjectSettingsBtn) {
+        els.saveProjectSettingsBtn.textContent = "ذخیرهٔ قوانین و قلاب‌ها";
+      }
+      updateSettingsButtons();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Checkpoints (per-chat file snapshots + rollback)
+  // ------------------------------------------------------------------
+
+  function renderCheckpoints() {
+    if (!els.checkpointList) return;
+    els.checkpointList.textContent = "";
+    const checkpoints = Array.isArray(state.checkpoints) ? state.checkpoints : [];
+    if (!checkpoints.length) {
+      els.checkpointList.appendChild(
+        div("chat-list-empty", "هنوز نقطهٔ بازگشتی برای این گفتگو نیست."));
+      return;
+    }
+    checkpoints.forEach((cp) => {
+      const item = div("checkpoint-item");
+      item.setAttribute("role", "listitem");
+      const when = cp.created_at
+        ? new Date(cp.created_at * 1000).toLocaleString("fa-IR")
+        : "";
+      const files = (cp.files || []).map((f) =>
+        f.path + (f.skipped ? " (رد شد)" : f.existed ? "" : " (جدید)")).join("، ");
+      const head = div("checkpoint-head");
+      head.appendChild(span("checkpoint-id", cp.id));
+      const rollbackBtn = el("button", "checkpoint-rollback-btn", "بازگردانی");
+      rollbackBtn.type = "button";
+      rollbackBtn.disabled = state.busy || state.checkpointBusy || !state.connected;
+      rollbackBtn.title = "بازگردانی فایل‌های این نقطه";
+      rollbackBtn.addEventListener("click", () => rollbackCheckpoint(cp));
+      head.appendChild(rollbackBtn);
+      item.appendChild(head);
+      if (cp.label) item.appendChild(div("checkpoint-label", cp.label));
+      item.appendChild(div("checkpoint-meta",
+        `${when} · ${faNum(cp.file_count || 0)} فایل`));
+      if (files) {
+        const fileLine = div("checkpoint-files", files);
+        fileLine.dir = "ltr";
+        item.appendChild(fileLine);
+      }
+      els.checkpointList.appendChild(item);
+    });
+  }
+
+  async function refreshCheckpoints(showToast) {
+    try {
+      const res = await fetch("/api/checkpoints", { headers: { Accept: "application/json" } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "خواندن نقطه‌های بازگشت ناموفق بود.");
+      state.checkpoints = Array.isArray(data.checkpoints) ? data.checkpoints : [];
+      renderCheckpoints();
+      if (showToast) {
+        toast(state.checkpoints.length
+          ? `${faNum(state.checkpoints.length)} نقطهٔ بازگشت برای این گفتگو هست.`
+          : "هنوز نقطهٔ بازگشتی برای این گفتگو نیست.", "info");
+      }
+    } catch (err) {
+      if (showToast) toast(err.message || "خواندن نقطه‌های بازگشت ناموفق بود.", "error");
+    }
+  }
+
+  async function rollbackCheckpoint(cp) {
+    if (state.busy || state.checkpointBusy) return;
+    const files = (cp.files || []).map((f) => f.path).join("\n");
+    const ok = window.confirm(
+      `به نقطهٔ بازگشت ${cp.id} برگردیم؟\n` +
+      "فایل‌های تغییرکرده به محتوای آن لحظه برمی‌گردند و فایل‌های ساخته‌شده در آن نوبت حذف می‌شوند. " +
+      "تغییرات شل برنمی‌گردند." +
+      (files ? `\n\n${files}` : ""));
+    if (!ok) return;
+    state.checkpointBusy = true;
+    renderCheckpoints();
+    try {
+      const res = await fetch("/api/checkpoints/rollback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: cp.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "بازگردانی ناموفق بود.");
+      if (data.checkpoints) state.checkpoints = data.checkpoints;
+      const report = data.report || {};
+      const changed = (report.restored || []).length + (report.deleted || []).length;
+      toast(changed
+        ? `بازگردانی انجام شد: ${faNum(changed)} فایل تغییر کرد.`
+        : "بازگردانی انجام شد؛ فایلی نیاز به تغییر نداشت.",
+        (report.errors || []).length ? "warn" : "good");
+    } catch (err) {
+      toast(err.message || "بازگردانی ناموفق بود.", "error");
+    } finally {
+      state.checkpointBusy = false;
+      renderCheckpoints();
     }
   }
 
@@ -1340,6 +1631,11 @@
     }
     if (name === "/settings") {
       openSettings();
+      return;
+    }
+    if (name === "/checkpoints") {
+      await refreshCheckpoints(true);
+      openSidebar();
       return;
     }
     if (name === "/exit" || name === "/quit") {
@@ -2123,6 +2419,7 @@
   function renderAll() {
     updateSidebar();
     renderChatList();
+    renderCheckpoints();
     refreshSettingsStatus();
     renderAttachments();
     renderChat();
@@ -2161,6 +2458,11 @@
         if (e.target === els.settingsDialog) closeSettings();
       });
     }
+    if (els.addRuleBtn) els.addRuleBtn.addEventListener("click", () => addRuleRow({ effect: "ask", pattern: "Bash()" }));
+    if (els.addPreHookBtn) els.addPreHookBtn.addEventListener("click", () => addHookRow(els.preHookList, {}));
+    if (els.addPostHookBtn) els.addPostHookBtn.addEventListener("click", () => addHookRow(els.postHookList, {}));
+    if (els.saveProjectSettingsBtn) els.saveProjectSettingsBtn.addEventListener("click", saveProjectSettings);
+    if (els.refreshCheckpointsBtn) els.refreshCheckpointsBtn.addEventListener("click", () => refreshCheckpoints(true));
     if (els.settingsClearKey) {
       els.settingsClearKey.addEventListener("change", () => {
         if (els.settingsClearKey.checked && els.settingsApiKey) els.settingsApiKey.value = "";
