@@ -145,6 +145,39 @@ def _derive_title(text, limit=42):
     return clean[:limit - 1].rstrip() + "…"
 
 
+def list_directories(raw_path, default_path):
+    """List subdirectories of a path for the folder picker.
+
+    Directories only, never file contents. Returns a payload dict, or
+    raises ValueError with a user-facing message for a bad path.
+    """
+    candidate = (raw_path or "").strip() or default_path
+    candidate = os.path.abspath(os.path.expanduser(candidate))
+    if not os.path.isdir(candidate):
+        raise ValueError("این مسیر یک پوشهٔ موجود نیست.")
+    try:
+        names = os.listdir(candidate)
+    except OSError:
+        raise ValueError("خواندن این پوشه ممکن نشد.") from None
+    directories = []
+    for name in sorted(names, key=str.lower):
+        full = os.path.join(candidate, name)
+        try:
+            if os.path.isdir(full):
+                directories.append({"name": name, "path": full})
+        except OSError:
+            continue
+        if len(directories) >= 500:
+            break
+    parent = os.path.dirname(candidate)
+    return {
+        "path": candidate,
+        "parent": parent if parent != candidate else "",
+        "home": os.path.expanduser("~"),
+        "directories": directories,
+    }
+
+
 class SessionBusy(RuntimeError):
     """Raised when a request arrives while the agent is running."""
 
@@ -1364,6 +1397,16 @@ class WebHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/checkpoints":
             self._send_json(200, session.list_checkpoints())
+            return
+        if path == "/api/directories":
+            qs = parse_qs(urlparse(self.path).query)
+            try:
+                payload = list_directories((qs.get("path") or [""])[0],
+                                           session.cwd)
+            except ValueError as e:
+                self._send_error_json(400, "bad_path", str(e))
+            else:
+                self._send_json(200, payload)
             return
         if path == "/api/events":
             self._handle_sse(session)
