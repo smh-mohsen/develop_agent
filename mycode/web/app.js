@@ -267,7 +267,14 @@
         updateComposer();
         renderTyping();
         break;
+      case "text_delta":
+        onTextDelta(ev.text || "");
+        break;
+      case "step":
+        if (ev.step > 1) onStep(ev.step);
+        break;
       case "turn_done":
+        clearStreamEl();
         state.busy = false;
         if (ev.context) updateContext(ev.context);
         if (ev.allowlist) applyAllowlist(ev.allowlist);
@@ -276,6 +283,7 @@
         renderTyping();
         break;
       case "turn_error":
+        clearStreamEl();
         state.busy = false;
         if (ev.context) updateContext(ev.context);
         touchActiveChat();
@@ -1426,6 +1434,34 @@
     renderTyping();
   }
 
+  let streamEl = null;
+  let streamText = "";
+  function clearStreamEl() {
+    if (streamEl) { streamEl.remove(); streamEl = null; }
+    streamText = "";
+  }
+  function onTextDelta(text) {
+    if (!text) return;
+    streamText += text;
+    if (!streamEl) {
+      streamEl = div("msg msg-assistant msg-streaming");
+      const body = div("assistant-body");
+      const card = div("assistant-card md stream-card");
+      body.appendChild(card);
+      streamEl.appendChild(body);
+      els.chatInner.appendChild(streamEl);
+    }
+    const card = streamEl.querySelector(".stream-card");
+    card.textContent = streamText;
+    if (isNearBottom()) scrollToBottom(false);
+  }
+  function onStep(step) {
+    // A new model step after tool calls: streamed text so far belongs
+    // to the previous step; the final item replaces it.
+    clearStreamEl();
+    renderTyping();
+  }
+
   function renderTyping() {
     if (typingEl) {
       typingEl.remove();
@@ -1634,6 +1670,12 @@
     const card = div("assistant-card md");
     renderMarkdown(card, item.content || "");
     body.append(head, card);
+    if (item.usage && item.usage.total_tokens) {
+      const u = item.usage;
+      let label = `مصرف این نوبت: ${Number(u.total_tokens).toLocaleString("fa-IR")} توکن (ورودی ${Number(u.prompt_tokens || 0).toLocaleString("fa-IR")} / خروجی ${Number(u.completion_tokens || 0).toLocaleString("fa-IR")})`;
+      if (typeof u.cost === "number") label += ` · هزینه ≈ ${u.cost.toFixed(4)}`;
+      body.appendChild(div("usage-line", label));
+    }
     wrap.append(avatar, body);
     return wrap;
   }
