@@ -10,11 +10,19 @@
 #   (e.g. `git status`), never the first word alone. Shell metacharacters
 #   always ask. Interpreters never get "always".
 # - Write/edit "always" is scoped to inside-project paths only.
+# - Project rules (.devagent/settings.json, see project_settings.py) layer
+#   on top with this precedence: hard protections (dangerous shell,
+#   outside secrets) deny first; then deny rules; then ask rules (they beat
+#   the allowlist/"always" and allow rules); then sensitive/outside files
+#   still ask -- an allow rule can never silently allow them; then allow
+#   rules; then the built-in defaults below. An invalid settings file
+#   fails safe: everything asks until it is fixed.
 import os
 import re
 import shlex
 
-from .paths import classify_path
+from .. import project_settings
+from .paths import classify_path, project_root
 
 SAFE_TOOLS = {"read_file", "glob_files", "grep_search"}
 FILE_TOOLS = {"read_file", "write_file", "edit_file"}
@@ -93,10 +101,15 @@ def _allowlisted(tool, args, allowlist):
     return False
 
 
-def permission_meta(tool, args):
+def permission_meta(tool, args, rules=None):
     """Extra facts for the permission card / CLI prompt."""
     meta = {"sensitive": False, "outside_project": False,
             "always_allowed": always_key(tool, args) is not None}
+    if rules and any(r.get("effect") == Decision.ASK for r in
+                     project_settings.matching_rules(rules, tool, args,
+                                                     project_root())):
+        # An ask rule beats the allowlist, so "always" would not stick.
+        meta["always_allowed"] = False
     if tool in FILE_TOOLS and isinstance(args, dict) and args.get("path"):
         _, inside, sensitive, _ = classify_path(args["path"])
         meta["sensitive"] = sensitive
@@ -104,21 +117,83 @@ def permission_meta(tool, args):
     return meta
 
 
-def classify(tool, args, allowlist):
+def _rule_reason(rule):
+    return f"project rule: {rule.get('effect')} {rule.get('pattern')}"
+
+
+def classify(tool, args, allowlist, rules=None, settings_error=None):
+    """Classify one tool call -> (Decision, reason).
+
+    ``rules`` is the project's permission-rule list; when omitted it is
+    loaded from ``.devagent/settings.json`` in the project root, so the CLI
+    and the Web UI share exactly the same rules.  ``settings_error`` carries
+    a load failure from the caller (invalid file -> ask, fail safe).
+    """
     args = args if isinstance(args, dict) else {}
-    if tool in FILE_TOOLS:
-        path = args.get("path", "")
-        if not path:
-            return Decision.ASK, f"{tool} {path}"
+    allowlist = allowlist or set()
+    if rules is None and settings_error is None:
+        try:
+            settings = project_settings.load_settings(project_root())
+            rules = project_settings.rules_of(settings)
+        except project_settings.ProjectSettingsError as e:
+            rules, settings_error = [], str(e)
+    rules = rules or []
+
+    # 1. Hard protections: no rule can override these.
+    path = args.get("path", "") if tool in FILE_TOOLS else ""
+    inside = sensitive = denied = False
+    if tool in FILE_TOOLS and path:
         _, inside, sensitive, denied = classify_path(path)
         if denied:
             return Decision.DENY, f"secret outside the project: {path}"
+    cmd = ""
+    if tool == "run_bash":
+        cmd = args.get("command", "")
+        if not isinstance(cmd, str):
+            cmd = str(cmd)
+        for pat in DANGEROUS:
+            if re.search(pat, cmd):
+                return Decision.DENY, f"matches dangerous pattern /{pat}/"
+
+    # 2. An invalid settings file fails safe instead of dropping its rules.
+    if settings_error:
+        return Decision.ASK, (
+            f"project settings are invalid ({settings_error}); "
+            "fix .devagent/settings.json")
+
+    matched = project_settings.matching_rules(rules, tool, args,
+                                              project_root())
+    # 3. Deny rules beat allow rules and the allowlist.
+    for rule in matched:
+        if rule.get("effect") == Decision.DENY:
+            return Decision.DENY, _rule_reason(rule)
+    # 4. Ask rules beat allow rules and "always"/the allowlist.
+    for rule in matched:
+        if rule.get("effect") == Decision.ASK:
+            return Decision.ASK, _rule_reason(rule)
+
+    # 5. Sensitive / outside files always ask: an allow rule (or the
+    #    allowlist) must never silently allow them.
+    if tool in FILE_TOOLS:
+        if not path:
+            return Decision.ASK, f"{tool} {path}"
         if sensitive:
             return Decision.ASK, (
                 f"⚠ sensitive file: {path} — its content will be sent "
                 f"to the model")
         if not inside:
             return Decision.ASK, f"outside the project: {path}"
+
+    # 6. Allow rules. A shell allow rule never covers a compound command:
+    #    metacharacters could smuggle a second command past the pattern.
+    for rule in matched:
+        if rule.get("effect") == Decision.ALLOW:
+            if tool == "run_bash" and has_metachars(cmd):
+                break
+            return Decision.ALLOW, _rule_reason(rule)
+
+    # 7. Built-in defaults.
+    if tool in FILE_TOOLS:
         if tool == "read_file":
             return Decision.ALLOW, "read-only"
         if _allowlisted(tool, args, allowlist):
@@ -127,12 +202,6 @@ def classify(tool, args, allowlist):
     if tool in ("glob_files", "grep_search"):
         return Decision.ALLOW, "read-only"  # search stays in root, skips secrets
     if tool == "run_bash":
-        cmd = args.get("command", "")
-        if not isinstance(cmd, str):
-            cmd = str(cmd)
-        for pat in DANGEROUS:
-            if re.search(pat, cmd):
-                return Decision.DENY, f"matches dangerous pattern /{pat}/"
         if _allowlisted(tool, args, allowlist):
             return Decision.ALLOW, "allowlisted command"
         return Decision.ASK, f"run: {cmd}"

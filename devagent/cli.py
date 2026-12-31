@@ -7,6 +7,7 @@ import time
 import uuid
 
 from . import __version__, llm, webstore
+from .checkpoints import CheckpointManager, CheckpointStore
 from .agent import ALLOWLIST, AgentStopped, run_agent
 from .usage import add_usage, empty_usage, format_usage
 from .context.budget import (COMPACT_AT, CONTEXT_WINDOW, context_breakdown,
@@ -23,12 +24,17 @@ HELP = """Commands:
   /usage     show token usage for this session
   /sessions  list saved sessions for this project
   /resume [ID]  resume a saved session (latest if no ID)
+  /checkpoints  list this session's file checkpoints (newest first)
+  /rollback [N|ID]  restore a checkpoint (default: newest; N = list number)
   /help      show this help
   /exit      quit
 
 Anything else is sent to the agent. Read-only tools (read_file, glob_files,
 grep_search) run automatically; writes and shell commands ask first, and
-dangerous shell commands (rm -rf /, force push, curl | sh, ...) are denied."""
+dangerous shell commands (rm -rf /, force push, curl | sh, ...) are denied.
+Project rules/hooks in .devagent/settings.json apply here too. Before the
+first write/edit of each turn a checkpoint snapshots the affected files;
+shell changes are not snapshotted."""
 
 
 def _reconfigure_stdout():
@@ -48,6 +54,46 @@ def _print_context(messages):
           f"(identity + env + git + AGENTS.md)")
     print(f"  conversation ........ {b['conversation']:,} tok "
           f"({b['messages']} messages)")
+
+
+def _print_checkpoints(store):
+    checkpoints = store.list()
+    if not checkpoints:
+        print("no checkpoints for this session yet "
+              "(one is created before the first write/edit of a turn)")
+        return
+    for index, cp in enumerate(checkpoints, 1):
+        when = time.strftime("%Y-%m-%d %H:%M",
+                             time.localtime(cp["created_at"]))
+        files = ", ".join(
+            f["path"] + (" (skipped)" if f["skipped"]
+                         else "" if f["existed"] else " (new)")
+            for f in cp["files"])
+        print(f"{index}. {cp['id']}  {when}  {cp['label']}")
+        print(f"   files: {files}")
+    print("shell (run_bash) changes are not snapshotted. "
+          "Restore with /rollback [N|ID].")
+
+
+def _rollback(store, selector):
+    report = store.rollback(selector or None)
+    if report is None:
+        print("no such checkpoint — see /checkpoints")
+        return False
+    print(f"rolled back checkpoint {report['checkpoint_id']}"
+          + (f" ({report['label']})" if report["label"] else ""))
+    for path in report["restored"]:
+        print(f"  restored: {path}")
+    for path in report["deleted"]:
+        print(f"  deleted (created in that turn): {path}")
+    for path in report["unchanged"]:
+        print(f"  unchanged: {path}")
+    for item in report["skipped"]:
+        print(f"  skipped (not restored): {item['path']} — {item['reason']}")
+    for item in report["errors"]:
+        print(f"  error: {item['path']} — {item['error']}")
+    print("note: shell (run_bash) changes are not snapshotted or undone.")
+    return not report["errors"]
 
 
 def _compact_now(messages):
@@ -214,11 +260,20 @@ def main(argv=None):
                 print(f"\n\x1b[2m⚙ {data.get('name')}…\x1b[0m", flush=True)
             elif kind == "step" and data.get("step", 1) > 1:
                 print(f"\x1b[2m(step {data['step']})\x1b[0m", flush=True)
+            elif kind == "checkpoint":
+                cp = data.get("checkpoint") or {}
+                print(f"\x1b[2m(checkpoint {cp.get('id', '')} — "
+                      f"/rollback to undo this turn's file changes)\x1b[0m",
+                      flush=True)
 
+        checkpoint_manager = CheckpointManager(
+            CheckpointStore(state_dir, os.getcwd(), session["id"]),
+            label=text)
         print()
         try:
             answer = run_agent(messages, ask_user, on_event=on_event,
-                               on_text=on_text, usage_out=turn_usage)
+                               on_text=on_text, usage_out=turn_usage,
+                               checkpoint_manager=checkpoint_manager)
         except (KeyboardInterrupt, AgentStopped):
             print("\n[interrupted]")
             add_usage(session_usage, turn_usage)
@@ -312,6 +367,14 @@ def main(argv=None):
                 first_turn[0] = False
                 print(f"resumed session {session['id']}: "
                       f"{session.get('title', '')}")
+            continue
+        if text == "/checkpoints":
+            _print_checkpoints(CheckpointStore(state_dir, os.getcwd(),
+                                               session["id"]))
+            continue
+        if text == "/rollback" or text.startswith("/rollback "):
+            _rollback(CheckpointStore(state_dir, os.getcwd(), session["id"]),
+                      text[len("/rollback"):].strip())
             continue
         if text.startswith("/"):
             print(f"unknown command: {text} — type /help")

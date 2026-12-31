@@ -23,7 +23,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, llm, webstore
+from . import __version__, llm, project_settings, webstore
+from .checkpoints import CheckpointManager, CheckpointStore
 from .agent import ALLOWLIST, AgentStopped, clear_allowlist, run_agent
 from .usage import add_usage, empty_usage, estimate_cost
 from .context.budget import COMPACT_AT, CONTEXT_WINDOW, context_breakdown
@@ -406,6 +407,7 @@ class AgentSession:
             "timeline": copy.deepcopy(self.timeline),
             "pending_permission": copy.deepcopy(self.pending_permission),
             "context": self._context_locked(),
+            "checkpoints": self._checkpoints_locked(),
         }
 
     def _find_item_locked(self, item_id):
@@ -471,6 +473,88 @@ class AgentSession:
         with self.lock:
             return {"settings": self._settings_payload_locked(),
                     "model": {"name": llm.MODEL, "base_url": llm.BASE_URL}}
+
+    # ------------------------------------------------------------------
+    # project settings (rules + hooks) and checkpoints
+    # ------------------------------------------------------------------
+
+    def _checkpoint_store_locked(self):
+        if not self.state_dir:
+            return None
+        return CheckpointStore(self.state_dir, self.cwd,
+                               self.active_chat_id or "default")
+
+    def _checkpoints_locked(self):
+        store = self._checkpoint_store_locked()
+        return store.list() if store is not None else []
+
+    def project_settings_info(self):
+        with self.lock:
+            path = project_settings.settings_path(self.cwd)
+            payload = {"path": ".devagent/settings.json",
+                       "exists": os.path.isfile(path), "error": None}
+            try:
+                payload["settings"] = project_settings.load_settings(self.cwd)
+            except project_settings.ProjectSettingsError as e:
+                # Show the error in the settings page; saving from there
+                # replaces the broken file with a valid one.
+                payload["settings"] = project_settings.empty_settings()
+                payload["error"] = str(e)
+            return payload
+
+    def update_project_settings(self, data):
+        with self.lock:
+            if self.closed:
+                raise SessionBusy("سرور در حال بسته‌شدن است.")
+            if self.busy:
+                raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
+            clean = project_settings.save_settings(self.cwd, data)
+            payload = {"type": "project_settings", "settings": clean,
+                       "path": ".devagent/settings.json", "exists": True,
+                       "error": None}
+            self._emit_locked(payload)
+            return {k: payload[k] for k in ("settings", "path", "exists",
+                                            "error")}
+
+    def list_checkpoints(self):
+        with self.lock:
+            return {"checkpoints": self._checkpoints_locked()}
+
+    def rollback_checkpoint(self, selector=None):
+        with self.lock:
+            if self.closed:
+                raise SessionBusy("سرور در حال بسته‌شدن است.")
+            if self.busy:
+                raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
+            store = self._checkpoint_store_locked()
+            if store is None:
+                raise ValueError("ذخیرهٔ نقطهٔ بازگشت در این نشست فعال نیست.")
+            report = store.rollback(selector)
+            if report is None:
+                raise ChatNotFound(str(selector))
+            parts = []
+            if report["restored"]:
+                parts.append("بازیابی شد: " + "، ".join(report["restored"]))
+            if report["deleted"]:
+                parts.append("حذف شد (در آن نوبت ساخته شده بود): "
+                             + "، ".join(report["deleted"]))
+            if report["unchanged"]:
+                parts.append("بدون تغییر: " + "، ".join(report["unchanged"]))
+            for item in report["skipped"]:
+                parts.append(f"رد شد: {item['path']} — {item['reason']}")
+            for item in report["errors"]:
+                parts.append(f"خطا: {item['path']} — {item['error']}")
+            note = ("بازگشت به نقطهٔ " + report["checkpoint_id"] + " انجام شد."
+                    + ("\n" + "\n".join(parts) if parts else "")
+                    + "\nتغییرات شل (run_bash) در نقطهٔ بازگشت ثبت نمی‌شوند.")
+            self._add_note_locked(note, tone="warn" if report["errors"]
+                                  else "good")
+            self._touch_active_locked()
+            self._persist_locked()
+            checkpoints = self._checkpoints_locked()
+            self._emit_locked({"type": "checkpoints",
+                               "checkpoints": checkpoints})
+            return {"report": report, "checkpoints": checkpoints}
 
     # ------------------------------------------------------------------
     # conversations + runtime settings
@@ -750,11 +834,15 @@ class AgentSession:
                                "user_item_id": item["id"],
                                "title": chat["title"]})
             self._persist_locked()
-        worker = threading.Thread(target=self._run_turn, name="devagent-turn",
-                                  daemon=True)
+            turn_chat_id = self.active_chat_id
+            turn_label = text or (normalised_attachments[0]["name"]
+                                  if normalised_attachments else "")
+        worker = threading.Thread(
+            target=self._run_turn, args=(turn_chat_id, turn_label),
+            name="devagent-turn", daemon=True)
         worker.start()
 
-    def _run_turn(self):
+    def _run_turn(self, chat_id=None, label=""):
         answer = None
         error = None
         turn_usage = empty_usage()
@@ -769,6 +857,12 @@ class AgentSession:
                 kwargs["stream"] = True
             if "usage_out" in params:
                 kwargs["usage_out"] = turn_usage
+            if "checkpoint_manager" in params and self.state_dir:
+                kwargs["checkpoint_manager"] = CheckpointManager(
+                    CheckpointStore(self.state_dir, self.cwd,
+                                    chat_id or self.active_chat_id
+                                    or "default"),
+                    label=label)
             answer = run_agent(self.messages, self.ask_user, **kwargs)
         except AgentStopped:
             answer = "[stopped: قطع شد]"
@@ -809,6 +903,7 @@ class AgentSession:
             event_type = "turn_error" if error is not None else "turn_done"
             payload = {"type": event_type, "context": ctx,
                        "allowlist": sorted(ALLOWLIST),
+                       "checkpoints": self._checkpoints_locked(),
                        "usage": dict(turn_usage),
                        "session_usage": dict(
                            (self.chats.get(self.active_chat_id) or {})
@@ -880,6 +975,18 @@ class AgentSession:
                 })
                 self._emit_locked({"type": "allowlist",
                                    "allowlist": sorted(ALLOWLIST)})
+            elif kind == "checkpoint":
+                self._emit_locked({"type": "checkpoints",
+                                   "checkpoints": self._checkpoints_locked()})
+                cp = data.get("checkpoint") or {}
+                self._add_note_locked(
+                    f"نقطهٔ بازگشت {cp.get('id', '')} ساخته شد؛ از بخش "
+                    "«نقطه‌های بازگشت» می‌توانید تغییرات فایل این نوبت را "
+                    "برگردانید. تغییرات شل ثبت نمی‌شوند.", tone="info")
+            elif kind == "hook":
+                # Hook output is already in the tool card/result; no extra
+                # timeline noise needed.
+                return
             elif kind == "compacted":
                 before = data.get("before", 0)
                 after = data.get("after", 0)
@@ -1252,6 +1359,12 @@ class WebHandler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             self._send_json(200, session.settings_info())
             return
+        if path == "/api/project-settings":
+            self._send_json(200, session.project_settings_info())
+            return
+        if path == "/api/checkpoints":
+            self._send_json(200, session.list_checkpoints())
+            return
         if path == "/api/events":
             self._handle_sse(session)
             return
@@ -1466,6 +1579,42 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._send_error_json(409, "busy", str(e))
             except ValueError as e:
                 self._send_error_json(400, "bad_settings", str(e))
+            else:
+                self._send_json(200, {"ok": True, **result})
+            return
+
+        if path == "/api/project-settings":
+            # Accept {"settings": {...}} or the settings object itself.
+            payload = data.get("settings", data)
+            try:
+                result = session.update_project_settings(payload)
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ValueError as e:
+                self._send_error_json(400, "bad_project_settings", str(e))
+            except OSError as e:
+                self._send_error_json(
+                    500, "save_failed",
+                    f"ذخیرهٔ تنظیمات پروژه ممکن نشد: {e}")
+            else:
+                self._send_json(200, {"ok": True, **result})
+            return
+
+        if path == "/api/checkpoints/rollback":
+            selector = data.get("id", data.get("selector"))
+            if selector is not None and not isinstance(selector, (str, int)):
+                self._send_error_json(400, "bad_request",
+                                      "id must be a string")
+                return
+            try:
+                result = session.rollback_checkpoint(selector)
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ChatNotFound:
+                self._send_error_json(404, "checkpoint_not_found",
+                                      "این نقطهٔ بازگشت پیدا نشد.")
+            except ValueError as e:
+                self._send_error_json(400, "bad_checkpoint", str(e))
             else:
                 self._send_json(200, {"ok": True, **result})
             return

@@ -78,6 +78,17 @@
           </div>
         </section>
 
+        <section class="side-section" aria-labelledby="sideCheckpointsTitle">
+          <div class="side-label-row">
+            <h2 class="side-label" id="sideCheckpointsTitle">نقطه‌های بازگشت</h2>
+            <button class="mini-add-btn" id="refreshCheckpointsBtn" type="button" aria-label="به‌روزرسانی نقطه‌های بازگشت" title="به‌روزرسانی">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>
+            </button>
+          </div>
+          <div class="checkpoint-list" id="checkpointList" role="list" aria-label="فهرست نقطه‌های بازگشت"></div>
+          <p class="checkpoint-note">پیش از اولین نوشتن/ویرایش هر نوبت، از فایل‌های درگیر نسخهٔ پشتیبان گرفته می‌شود. تغییرات شل (<code dir="ltr">run_bash</code>) ثبت نمی‌شوند و با بازگشت برنمی‌گردند.</p>
+        </section>
+
       </div>
 
       <div class="sidebar-footer">
@@ -219,7 +230,8 @@
             <li><code>/compact</code><span>خلاصه‌کردن پیام‌های قدیمی و آزادکردن زمینه</span></li>
             <li><code>/new</code><span>شروع یک گفتگوی تازه</span></li>
             <li><code>/clear</code><span>پاک‌کردن گفتگوی فعال</span></li>
-            <li><code>/settings</code><span>تغییر آدرس سرویس، مدل و کلید API</span></li>
+            <li><code>/settings</code><span>تغییر آدرس سرویس، مدل، کلید API، قوانین مجوز و قلاب‌های پروژه</span></li>
+            <li><code>/checkpoints</code><span>نمایش نقطه‌های بازگشت این گفتگو در پنل کناری</span></li>
             <li><code>/help</code><span>بازکردن همین راهنما</span></li>
             <li><code>/exit</code><span>راهنمای بستن Web UI</span></li>
           </ul>
@@ -244,12 +256,12 @@
     </div>
   </dialog>
 
-  <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
+  <dialog class="settings-dialog settings-dialog-wide" id="settingsDialog" aria-labelledby="settingsTitle">
     <form class="settings-card" id="settingsForm" novalidate>
       <div class="settings-head">
         <div>
-          <span class="help-kicker">اتصال به مدل</span>
-          <h2 id="settingsTitle">تنظیمات سرویس مدل</h2>
+          <span class="help-kicker">اتصال به مدل و تنظیمات پروژه</span>
+          <h2 id="settingsTitle">تنظیمات</h2>
         </div>
         <button class="icon-btn" id="closeSettingsBtn" type="button" aria-label="بستن تنظیمات">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
@@ -276,6 +288,31 @@
           <span>حذف کلید ذخیره‌شده</span>
         </label>
         <div class="settings-error" id="settingsError" role="alert" hidden></div>
+
+        <section class="project-settings" aria-labelledby="projectSettingsTitle">
+          <h3 id="projectSettingsTitle">قوانین مجوز و قلاب‌های پروژه</h3>
+          <p class="settings-intro">این بخش در فایل <code dir="ltr">.devagent/settings.json</code> داخل همین پروژه ذخیره می‌شود و در ترمینال (CLI) هم همان اعمال می‌شود؛ نیازی به ویرایش دستی فایل نیست. <span id="projectSettingsStatus"></span></p>
+
+          <h4>قوانین مجوز</h4>
+          <p class="settings-intro">هر قانون یک اثر دارد: <b>اجازه</b>، <b>بپرس</b> یا <b>رد کن</b>. الگو نمونه: <code dir="ltr">Bash(npm test:*)</code>، <code dir="ltr">Bash(git status)</code>، <code dir="ltr">Edit(src/**)</code>، <code dir="ltr">Read(.env)</code>. «رد کن» بر «اجازه» و «بپرس» بر «همیشه اجازه بده» مقدم است. قانون «اجازه» هرگز فایل حساس (مثل <code dir="ltr">.env</code>) یا بیرون پروژه را بی‌پرسش آزاد نمی‌کند و دستورهای خطرناک و اسرار بیرون پروژه همیشه رد می‌شوند.</p>
+          <div class="rule-list" id="ruleList"></div>
+          <button class="btn btn-ghost btn-sm" id="addRuleBtn" type="button">+ افزودن قانون</button>
+
+          <h4>قلاب پیش از ابزار (<code dir="ltr">pre_tool</code>)</h4>
+          <p class="settings-intro">دستور در پوشهٔ پروژه اجرا می‌شود و زمینه به‌صورت JSON روی ورودی استاندارد می‌گیرد؛ کلیدهای API و رازها از محیط آن حذف می‌شوند. خروج غیرصفر، اجرای ابزار را متوقف می‌کند و دلیلش به مدل گفته می‌شود. تطبیق‌دهنده نام ابزار است، مثل <code dir="ltr">run_bash</code> یا <code dir="ltr">Edit|Write</code> یا <code dir="ltr">*</code>.</p>
+          <div class="hook-list" id="preHookList"></div>
+          <button class="btn btn-ghost btn-sm" id="addPreHookBtn" type="button">+ افزودن قلاب پیش از ابزار</button>
+
+          <h4>قلاب پس از ابزار (<code dir="ltr">post_tool</code>)</h4>
+          <p class="settings-intro">پس از اجرای ابزار اجرا می‌شود و خروجی‌اش به نتیجه‌ای که مدل می‌بیند افزوده می‌شود؛ خطای آن ابزار را برنمی‌گرداند.</p>
+          <div class="hook-list" id="postHookList"></div>
+          <button class="btn btn-ghost btn-sm" id="addPostHookBtn" type="button">+ افزودن قلاب پس از ابزار</button>
+
+          <div class="settings-error" id="projectSettingsError" role="alert" hidden></div>
+          <div class="project-settings-actions">
+            <button class="btn btn-settings-save" id="saveProjectSettingsBtn" type="button">ذخیرهٔ قوانین و قلاب‌ها</button>
+          </div>
+        </section>
       </div>
       <div class="settings-actions">
         <button class="btn btn-settings-cancel" id="cancelSettingsBtn" type="button">انصراف</button>
