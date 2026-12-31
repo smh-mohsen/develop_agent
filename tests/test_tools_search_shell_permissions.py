@@ -176,12 +176,12 @@ def test_dangerous_commands_are_always_denied_even_if_allowlisted(cmd):
 
 
 def test_allowlisted_bash_prefix_and_tools():
-    assert classify("run_bash", {"command": "npm test"}, {"run_bash:npm"}) == (
-        Decision.ALLOW, "allowlisted: npm")
-    # a different prefix is still asked
-    assert classify("run_bash", {"command": "python -V"}, {"run_bash:npm"})[0] == Decision.ASK
-    # a dangerous command stays denied even under an allowlisted prefix
+    assert classify("run_bash", {"command": "npm test --watch"},
+                    {"run_bash:prefix:npm test"})[0] == Decision.ALLOW
+    # first-word legacy entries no longer allow anything
+    assert classify("run_bash", {"command": "npm test"},
+                    {"run_bash:npm"})[0] == Decision.ASK
     assert classify("run_bash", {"command": "npm run x && sudo rm -rf /"},
-                    {"run_bash:npm"})[0] == Decision.DENY
-    assert classify("edit_file", {"path": "a.py"}, {"edit_file"}) == (
-        Decision.ALLOW, "allowlisted")
+                    {"run_bash:prefix:npm run"})[0] == Decision.DENY
+    assert classify("edit_file", {"path": "a.py"}, {"edit_file:project"})[0] == \
+        Decision.ALLOW
