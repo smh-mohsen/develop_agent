@@ -1,7 +1,7 @@
 """Small JSON store for Web UI settings and per-project chat history.
 
-Everything lives under the user's state directory (``~/.mycode`` by default,
-or ``MYCODE_STATE_DIR``).  Settings may contain an API key, so the file is
+Everything lives under the user's state directory (``~/.devagent`` by default,
+or ``DEVAGENT_STATE_DIR``).  Settings may contain an API key, so the file is
 written atomically and restricted to the current user on POSIX.  Chat history
 is keyed by the absolute project path so each project keeps its own list.
 """
@@ -19,10 +19,10 @@ PRICE_KEYS = ("price_input_per_1m", "price_output_per_1m")
 
 
 def default_state_dir():
-    override = os.environ.get("MYCODE_STATE_DIR")
+    override = os.environ.get("DEVAGENT_STATE_DIR")
     if override:
         return os.path.abspath(os.path.expanduser(override))
-    return os.path.join(os.path.expanduser("~"), ".mycode")
+    return os.path.join(os.path.expanduser("~"), ".devagent")
 
 
 def project_key(cwd):

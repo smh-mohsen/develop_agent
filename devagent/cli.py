@@ -1,4 +1,4 @@
-"""Interactive REPL and one-shot CLI for mycode (Weeks 5 + 6 assembled)."""
+"""Interactive REPL and one-shot CLI for devagent (Weeks 5 + 6 assembled)."""
 
 import argparse
 import os
@@ -64,8 +64,8 @@ def _compact_now(messages):
 
 def _parse_args(argv):
     parser = argparse.ArgumentParser(
-        prog="mycode",
-        description="mycode — a coding agent with six tools, permissions, "
+        prog="devagent",
+        description="devagent — a coding agent with six tools, permissions, "
                     "AGENTS.md project memory, automatic compaction, and a "
                     "local Web UI.")
     parser.add_argument("--cwd", default=".", metavar="DIR",
@@ -99,13 +99,13 @@ def main(argv=None):
     args = _parse_args(argv)
 
     if not os.path.isdir(args.cwd):
-        print(f"mycode: --cwd is not a directory: {args.cwd}", file=sys.stderr)
+        print(f"devagent: --cwd is not a directory: {args.cwd}", file=sys.stderr)
         return 2
     os.chdir(args.cwd)
 
     if args.web:
         if args.prompt is not None:
-            print("mycode: --web cannot be combined with -p/--prompt",
+            print("devagent: --web cannot be combined with -p/--prompt",
                   file=sys.stderr)
             return 2
         # The Web UI starts even without a key so the user can enter it (and
@@ -119,7 +119,7 @@ def main(argv=None):
                 open_browser=not args.no_browser,
             )
         except OSError as e:
-            print(f"mycode: could not start the Web UI on "
+            print(f"devagent: could not start the Web UI on "
                   f"{args.host}:{args.port}: {e}", file=sys.stderr)
             return 2
 
@@ -139,13 +139,13 @@ def main(argv=None):
         return 0
 
     if not llm.API_KEY:
-        print("mycode: API key is not set.\n"
-              "  Set MYCODE_API_KEY (or OPENAI_API_KEY) to your provider key:\n"
-              "  PowerShell:  $env:MYCODE_API_KEY = \"sk-...\"\n"
-              "  bash/zsh:    export MYCODE_API_KEY=sk-...\n"
+        print("devagent: API key is not set.\n"
+              "  Set DEVAGENT_API_KEY (or OPENAI_API_KEY) to your provider key:\n"
+              "  PowerShell:  $env:DEVAGENT_API_KEY = \"sk-...\"\n"
+              "  bash/zsh:    export DEVAGENT_API_KEY=sk-...\n"
               "  Or run `python main.py --web` and enter it in Settings.\n"
-              f"Optional: MYCODE_MODEL (default: {llm.DEFAULT_MODEL}) or "
-              f"MYCODE_BASE_URL (default: {llm.DEFAULT_BASE_URL}).",
+              f"Optional: DEVAGENT_MODEL (default: {llm.DEFAULT_MODEL}) or "
+              f"DEVAGENT_BASE_URL (default: {llm.DEFAULT_BASE_URL}).",
               file=sys.stderr)
         return 2
 
@@ -163,7 +163,7 @@ def main(argv=None):
         elif sessions:
             chosen = sessions[0]
         if chosen is None:
-            print("mycode: no saved session to resume", file=sys.stderr)
+            print("devagent: no saved session to resume", file=sys.stderr)
             return 2
         session = chosen
         messages = session["messages"]
@@ -225,7 +225,7 @@ def main(argv=None):
             persist()
             return False
         except Exception as e:  # API/network errors should not kill the REPL
-            print(f"\nmycode: model call failed: {type(e).__name__}: {e}",
+            print(f"\ndevagent: model call failed: {type(e).__name__}: {e}",
                   file=sys.stderr)
             add_usage(session_usage, turn_usage)
             persist()
@@ -247,7 +247,7 @@ def main(argv=None):
     if args.prompt is not None:
         return 0 if run_turn(args.prompt) else 1
 
-    print(f"mycode {__version__} — type /help for commands, /exit to quit")
+    print(f"devagent {__version__} — type /help for commands, /exit to quit")
     print(f"model: {llm.MODEL} via {llm.BASE_URL}")
     print(f"project: {os.getcwd()}  ·  AGENTS.md: "
           f"{'loaded' if memory_loaded else 'not found'}  ·  "
@@ -274,7 +274,7 @@ def main(argv=None):
             try:
                 _compact_now(messages)
             except Exception as e:
-                print(f"mycode: compaction failed: {type(e).__name__}: {e}",
+                print(f"devagent: compaction failed: {type(e).__name__}: {e}",
                       file=sys.stderr)
             continue
         if text == "/usage":

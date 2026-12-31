@@ -37,7 +37,7 @@ try:
 except ImportError:  # executed as a script by the internal grep worker
     sys.path.insert(0, os.path.dirname(os.path.dirname(
         os.path.dirname(os.path.abspath(__file__)))))
-    from mycode.tools.paths import SENSITIVE_DIRS, is_sensitive, project_root
+    from devagent.tools.paths import SENSITIVE_DIRS, is_sensitive, project_root
 
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "dist", "build"}
 GLOB_LIMIT = 100

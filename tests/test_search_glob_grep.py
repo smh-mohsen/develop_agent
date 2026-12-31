@@ -11,8 +11,8 @@ import time
 
 import pytest
 
-from mycode.tools import search
-from mycode.tools.search import glob_files, grep_search
+from devagent.tools import search
+from devagent.tools.search import glob_files, grep_search
 
 HAS_RG = shutil.which("rg") is not None
 

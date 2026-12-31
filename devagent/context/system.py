@@ -9,7 +9,7 @@ import subprocess
 from ..llm import MODEL
 from .memory import load_project_memory
 
-IDENTITY = """You are mycode, a coding agent that lives in the user's terminal.
+IDENTITY = """You are devagent, a coding agent that lives in the user's terminal.
 You help the user understand, change, and verify code in their project.
 Reply in the user's language (the language of their latest message); keep
 code, identifiers, paths, and command output as they are.
@@ -86,7 +86,7 @@ def build_system_prompt():
            f"- cwd: {os.getcwd()}\n"
            f"- platform: {platform.system()} ({platform.machine()})\n"
            f"- date: {datetime.date.today().isoformat()}\n"
-           f"- model: mycode using {MODEL}")
+           f"- model: devagent using {MODEL}")
     parts.append(env)  # 2. dynamic env
     gs = git_status()
     if gs:

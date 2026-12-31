@@ -1,4 +1,4 @@
-# AGENTS.md — demo project rules (loaded automatically by mycode)
+# AGENTS.md — demo project rules (loaded automatically by devagent)
 
 ## Project
 Small Python utility with one known bug: `parse_duration("1h30m")` returns 31

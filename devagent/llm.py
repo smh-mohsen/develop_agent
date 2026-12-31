@@ -5,10 +5,10 @@ Any OpenAI-compatible provider works by changing only base_url and the API key,
 so the raw OpenAI SDK is used directly.
 
 Environment variables:
-- MYCODE_API_KEY    API key for the provider (required before a real session;
+- DEVAGENT_API_KEY    API key for the provider (required before a real session;
                     OPENAI_API_KEY is accepted as a fallback)
-- MYCODE_MODEL      model id (default: gpt-4o-mini)
-- MYCODE_BASE_URL   OpenAI-compatible endpoint (default: https://api.openai.com/v1;
+- DEVAGENT_MODEL      model id (default: gpt-4o-mini)
+- DEVAGENT_BASE_URL   OpenAI-compatible endpoint (default: https://api.openai.com/v1;
                     OPENAI_BASE_URL is accepted as a fallback)
 """
 
@@ -25,11 +25,11 @@ DEFAULT_MODEL = "gpt-4o-mini"
 def resolve_config(env=None):
     """Return (api_key, base_url, model) from environment variables."""
     env = os.environ if env is None else env
-    api_key = env.get("MYCODE_API_KEY") or env.get("OPENAI_API_KEY")
-    base_url = (env.get("MYCODE_BASE_URL")
+    api_key = env.get("DEVAGENT_API_KEY") or env.get("OPENAI_API_KEY")
+    base_url = (env.get("DEVAGENT_BASE_URL")
                 or env.get("OPENAI_BASE_URL")
                 or DEFAULT_BASE_URL)
-    model = env.get("MYCODE_MODEL") or DEFAULT_MODEL
+    model = env.get("DEVAGENT_MODEL") or DEFAULT_MODEL
     return api_key, base_url, model
 
 
@@ -55,8 +55,8 @@ def mask_api_key(key):
 
 def _sync_consumers():
     """Update modules that imported client/MODEL by value at import time."""
-    for name in ("mycode.agent", "mycode.context.compact",
-                 "mycode.context.system"):
+    for name in ("devagent.agent", "devagent.context.compact",
+                 "devagent.context.system"):
         mod = sys.modules.get(name)
         if mod is None:
             continue

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mycode import __version__, agent, llm, webstore, webui
+from devagent import __version__, agent, llm, webstore, webui
 
 
 @pytest.fixture(autouse=True)
@@ -110,8 +110,8 @@ def _wait_for(predicate, timeout=5, message="condition"):
 @contextmanager
 def _running_server(tmp_path, monkeypatch, **kwargs):
     monkeypatch.chdir(tmp_path)
-    # Keep settings/chats out of the real ~/.mycode during tests.
-    monkeypatch.setenv("MYCODE_STATE_DIR", str(tmp_path / ".mycode-state"))
+    # Keep settings/chats out of the real ~/.devagent during tests.
+    monkeypatch.setenv("DEVAGENT_STATE_DIR", str(tmp_path / ".devagent-state"))
     server, session = webui.create_server(str(tmp_path), host="127.0.0.1",
                                           port=0, **kwargs)
     thread = threading.Thread(target=server.serve_forever,
@@ -129,7 +129,7 @@ def _running_server(tmp_path, monkeypatch, **kwargs):
 def _request(server, method, path, body=None, headers=None):
     port = server.server_address[1]
     hdrs = dict(headers or {})
-    hdrs.setdefault("X-Mycode-Token", server.token)
+    hdrs.setdefault("X-Devagent-Token", server.token)
     data = None
     if body is not None:
         if isinstance(body, bytes):
@@ -515,7 +515,7 @@ def test_sse_stream_snapshot_and_turn_events(tmp_path, monkeypatch):
         conn = http.client.HTTPConnection(
             "127.0.0.1", server.server_address[1], timeout=5)
         try:
-            conn.request("GET", "/api/events", headers={"X-Mycode-Token": server.token})
+            conn.request("GET", "/api/events", headers={"X-Devagent-Token": server.token})
             resp = conn.getresponse()
             assert resp.status == 200
             assert "text/event-stream" in resp.getheader("Content-Type").lower()
@@ -897,7 +897,7 @@ def test_http_settings_update_masks_key_and_validates(tmp_path, monkeypatch):
 
 def test_settings_persist_across_server_restart(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    state_dir = tmp_path / ".mycode-state"
+    state_dir = tmp_path / ".devagent-state"
     with _running_server(tmp_path, monkeypatch, prefetch=False) as (server, session):
         status, _, body = _request(server, "POST", "/api/settings", {
             "base_url": "https://saved.test/v1",

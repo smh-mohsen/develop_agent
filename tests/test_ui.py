@@ -1,7 +1,7 @@
 """CLI permission prompt: full diff / content preview, capped with a note."""
 import pytest
 
-from mycode import ui
+from devagent import ui
 
 
 def _ask(monkeypatch, capsys, tool, args, answer="y", meta=None):

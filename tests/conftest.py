@@ -1,7 +1,7 @@
 import pytest
 
-from mycode import agent
-from mycode.tools import fs
+from devagent import agent
+from devagent.tools import fs
 
 
 @pytest.fixture(autouse=True)

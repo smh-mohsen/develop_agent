@@ -3,9 +3,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from mycode import agent, cli, llm, webstore
-from mycode.context.budget import reset_calibration
-from mycode.usage import estimate_cost, format_usage
+from devagent import agent, cli, llm, webstore
+from devagent.context.budget import reset_calibration
+from devagent.usage import estimate_cost, format_usage
 
 
 @pytest.fixture(autouse=True)
@@ -143,8 +143,8 @@ def test_shared_settings_and_sessions_roundtrip(tmp_path, monkeypatch):
 def test_cli_model_switch_persists_and_sessions_list(tmp_path, monkeypatch,
                                                     capsys):
     state = tmp_path / "state"
-    monkeypatch.setenv("MYCODE_STATE_DIR", str(state))
-    monkeypatch.setenv("MYCODE_API_KEY", "sk-test")
+    monkeypatch.setenv("DEVAGENT_STATE_DIR", str(state))
+    monkeypatch.setenv("DEVAGENT_API_KEY", "sk-test")
     llm.configure(api_key="sk-test", model="old-model",
                   base_url=llm.DEFAULT_BASE_URL)
     inputs = iter(["/model new-model", "/model", "/usage", "/exit"])
