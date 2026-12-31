@@ -127,6 +127,7 @@ def _running_server(tmp_path, monkeypatch, **kwargs):
 def _request(server, method, path, body=None, headers=None):
     port = server.server_address[1]
     hdrs = dict(headers or {})
+    hdrs.setdefault("X-Mycode-Token", server.token)
     data = None
     if body is not None:
         if isinstance(body, bytes):
@@ -418,7 +419,7 @@ def test_session_compact_success_short_failure_and_reset(tmp_path, monkeypatch):
         assert session.snapshot()["context"]["total"] == before_error
         assert session.messages == before_short
 
-        agent.ALLOWLIST.add("write_file")
+        agent.ALLOWLIST.add("write_file:project")
         session.reset()
         reset_events = _until(q, lambda e: e["type"] == "snapshot")
         snap = reset_events[-1]
@@ -511,7 +512,7 @@ def test_sse_stream_snapshot_and_turn_events(tmp_path, monkeypatch):
         conn = http.client.HTTPConnection(
             "127.0.0.1", server.server_address[1], timeout=5)
         try:
-            conn.request("GET", "/api/events")
+            conn.request("GET", "/api/events", headers={"X-Mycode-Token": server.token})
             resp = conn.getresponse()
             assert resp.status == 200
             assert "text/event-stream" in resp.getheader("Content-Type").lower()
@@ -719,7 +720,7 @@ def test_session_chats_create_switch_delete_and_persist(tmp_path, monkeypatch):
         assert first_chat["title"].startswith("باگ اول")
         assert first_chat["message_count"] == 2
 
-        agent.ALLOWLIST.add("write_file")
+        agent.ALLOWLIST.add("write_file:project")
         second_id = session.create_chat()
         assert second_id != first_id
         snap = session.snapshot()
@@ -733,7 +734,7 @@ def test_session_chats_create_switch_delete_and_persist(tmp_path, monkeypatch):
         assert snap["active_chat_id"] == first_id
         assert [it["kind"] for it in snap["timeline"]] == ["user", "assistant"]
         assert snap["context"]["messages"] == 2
-        assert agent.ALLOWLIST == {"write_file"}
+        assert agent.ALLOWLIST == {"write_file:project"}
         assert session.select_chat(first_id) == first_id
 
         assert session.delete_chat(second_id) is False
