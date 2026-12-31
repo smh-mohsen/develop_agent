@@ -3,9 +3,12 @@
 import argparse
 import os
 import sys
+import time
+import uuid
 
-from . import __version__, llm
+from . import __version__, llm, webstore
 from .agent import ALLOWLIST, AgentStopped, run_agent
+from .usage import add_usage, empty_usage, format_usage
 from .context.budget import (COMPACT_AT, CONTEXT_WINDOW, context_breakdown,
                              context_report)
 from .context.compact import compact
@@ -16,6 +19,10 @@ from .ui import ask_user
 HELP = """Commands:
   /context   show the token budget (system prompt vs. conversation)
   /compact   summarize older turns now (recent turns stay verbatim)
+  /model [NAME]  show or switch the model (saved to shared settings)
+  /usage     show token usage for this session
+  /sessions  list saved sessions for this project
+  /resume [ID]  resume a saved session (latest if no ID)
   /help      show this help
   /exit      quit
 
@@ -77,6 +84,11 @@ def _parse_args(argv):
                         help="port for --web (default: 8765)")
     parser.add_argument("--no-browser", action="store_true",
                         help="with --web, do not open the browser automatically")
+    parser.add_argument("--resume", nargs="?", const="", default=None,
+                        metavar="ID",
+                        help="resume a saved CLI session (latest if no ID)")
+    parser.add_argument("--sessions", action="store_true",
+                        help="list saved CLI sessions for this project and exit")
     parser.add_argument("--version", action="version",
                         version=f"%(prog)s {__version__}")
     return parser.parse_args(argv)
@@ -111,6 +123,21 @@ def main(argv=None):
                   f"{args.host}:{args.port}: {e}", file=sys.stderr)
             return 2
 
+    # Shared settings: key/model/base_url saved by the Web UI (or a
+    # previous /model switch) work in the terminal too.
+    state_dir = webstore.default_state_dir()
+    saved_settings = webstore.apply_saved_settings(state_dir)
+
+    if args.sessions:
+        sessions = webstore.load_sessions(state_dir, os.getcwd())
+        if not sessions:
+            print("no saved sessions for this project")
+        for sess in sessions:
+            when = time.strftime("%Y-%m-%d %H:%M",
+                                 time.localtime(sess.get("updated_at", 0)))
+            print(f"{sess['id']}  {when}  {sess.get('title', '')}")
+        return 0
+
     if not llm.API_KEY:
         print("mycode: API key is not set.\n"
               "  Set MYCODE_API_KEY (or OPENAI_API_KEY) to your provider key:\n"
@@ -123,7 +150,26 @@ def main(argv=None):
         return 2
 
     messages = [{"role": "system", "content": build_system_prompt()}]
-    first_turn = [True]
+    session = {"id": uuid.uuid4().hex[:8], "title": "",
+               "created_at": time.time(), "updated_at": time.time(),
+               "messages": messages, "usage": empty_usage()}
+    session_usage = session["usage"]
+    if args.resume is not None:
+        sessions = webstore.load_sessions(state_dir, os.getcwd())
+        chosen = None
+        if args.resume:
+            chosen = next((x for x in sessions
+                           if x["id"].startswith(args.resume)), None)
+        elif sessions:
+            chosen = sessions[0]
+        if chosen is None:
+            print("mycode: no saved session to resume", file=sys.stderr)
+            return 2
+        session = chosen
+        messages = session["messages"]
+        session_usage = session.setdefault("usage", empty_usage())
+        print(f"resumed session {session['id']}: {session.get('title', '')}")
+    first_turn = [len(messages) <= 1]
     memory_loaded = "# Project instructions" in messages[0]["content"]
 
     def user_content(text):
@@ -136,18 +182,64 @@ def main(argv=None):
         first_turn[0] = False
         return text
 
+    def persist():
+        session["messages"] = messages
+        session["usage"] = session_usage
+        session["updated_at"] = time.time()
+        if not session.get("title"):
+            first_user = next((m.get("content", "") for m in messages
+                               if m.get("role") == "user"), "")
+            session["title"] = str(first_user).splitlines()[-1][:60] \
+                if first_user else ""
+        try:
+            sessions = [x for x in webstore.load_sessions(state_dir,
+                                                          os.getcwd())
+                        if x["id"] != session["id"]]
+            sessions.insert(0, session)
+            webstore.save_sessions(state_dir, os.getcwd(), sessions[:50])
+        except OSError:
+            pass  # persistence must never break the REPL
+
     def run_turn(text):
         messages.append({"role": "user", "content": user_content(text)})
+        streamed = []
+        turn_usage = empty_usage()
+
+        def on_text(delta):
+            streamed.append(delta)
+            print(delta, end="", flush=True)
+
+        def on_event(kind, data):
+            if kind == "tool_call":
+                print(f"\n\x1b[2m⚙ {data.get('name')}…\x1b[0m", flush=True)
+            elif kind == "step" and data.get("step", 1) > 1:
+                print(f"\x1b[2m(step {data['step']})\x1b[0m", flush=True)
+
+        print()
         try:
-            answer = run_agent(messages, ask_user)
+            answer = run_agent(messages, ask_user, on_event=on_event,
+                               on_text=on_text, usage_out=turn_usage)
         except (KeyboardInterrupt, AgentStopped):
             print("\n[interrupted]")
+            add_usage(session_usage, turn_usage)
+            persist()
             return False
         except Exception as e:  # API/network errors should not kill the REPL
             print(f"\nmycode: model call failed: {type(e).__name__}: {e}",
                   file=sys.stderr)
+            add_usage(session_usage, turn_usage)
+            persist()
             return False
-        print(f"\n{answer or ''}")
+        if not streamed:
+            print(answer or "")
+        elif not str(answer or "").startswith("".join(streamed)):
+            # Error/truncation note after streamed text.
+            print(f"\n{answer or ''}")
+        add_usage(session_usage, turn_usage)
+        print(f"\x1b[2m({format_usage(turn_usage, saved_settings, 'turn')}; "
+              f"{format_usage(session_usage, saved_settings, 'session')})"
+              f"\x1b[0m")
+        persist()
         # Truncated/filtered/empty model answers are failures, and a
         # one-shot run must exit nonzero for them.
         return not str(answer or "").startswith("[error:")
@@ -184,6 +276,42 @@ def main(argv=None):
             except Exception as e:
                 print(f"mycode: compaction failed: {type(e).__name__}: {e}",
                       file=sys.stderr)
+            continue
+        if text == "/usage":
+            print(format_usage(session_usage, saved_settings, "session"))
+            continue
+        if text == "/model" or text.startswith("/model "):
+            name = text[len("/model"):].strip()
+            if not name:
+                print(f"model: {llm.MODEL} via {llm.BASE_URL}")
+            else:
+                llm.configure(model=name)
+                merged = dict(saved_settings)
+                merged["model"] = name
+                saved_settings = webstore.save_settings(state_dir, merged)
+                print(f"model switched to {name} (saved to shared settings)")
+            continue
+        if text == "/sessions":
+            for sess in webstore.load_sessions(state_dir, os.getcwd()):
+                when = time.strftime("%Y-%m-%d %H:%M",
+                                     time.localtime(sess.get("updated_at", 0)))
+                print(f"{sess['id']}  {when}  {sess.get('title', '')}")
+            continue
+        if text == "/resume" or text.startswith("/resume "):
+            wanted = text[len("/resume"):].strip()
+            sessions = webstore.load_sessions(state_dir, os.getcwd())
+            chosen = next((x for x in sessions
+                           if not wanted or x["id"].startswith(wanted)), None)
+            if chosen is None:
+                print("no saved session to resume")
+            else:
+                persist()
+                session = chosen
+                messages = session["messages"]
+                session_usage = session.setdefault("usage", empty_usage())
+                first_turn[0] = False
+                print(f"resumed session {session['id']}: "
+                      f"{session.get('title', '')}")
             continue
         if text.startswith("/"):
             print(f"unknown command: {text} — type /help")
