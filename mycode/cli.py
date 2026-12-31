@@ -5,7 +5,7 @@ import os
 import sys
 
 from . import __version__, llm
-from .agent import ALLOWLIST, run_agent
+from .agent import ALLOWLIST, AgentStopped, run_agent
 from .context.budget import (COMPACT_AT, CONTEXT_WINDOW, context_breakdown,
                              context_report)
 from .context.compact import compact
@@ -140,7 +140,7 @@ def main(argv=None):
         messages.append({"role": "user", "content": user_content(text)})
         try:
             answer = run_agent(messages, ask_user)
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, AgentStopped):
             print("\n[interrupted]")
             return False
         except Exception as e:  # API/network errors should not kill the REPL
@@ -148,7 +148,9 @@ def main(argv=None):
                   file=sys.stderr)
             return False
         print(f"\n{answer or ''}")
-        return True
+        # Truncated/filtered/empty model answers are failures, and a
+        # one-shot run must exit nonzero for them.
+        return not str(answer or "").startswith("[error:")
 
     if args.prompt is not None:
         return 0 if run_turn(args.prompt) else 1

@@ -7,8 +7,37 @@ def estimate_tokens(text):
     return len(str(text)) // 4  # good enough for a budget decision
 
 
+# Calibration: provider-reported prompt tokens vs our estimate, learned
+# from real calls so the compaction trigger tracks the actual tokenizer.
+_calibration = 1.0
+
+
+def calibrate(estimated, actual):
+    """Learn chars->tokens factor from one provider usage report."""
+    global _calibration
+    if estimated and actual and estimated > 0 and actual > 0:
+        ratio = actual / estimated
+        if 0.25 <= ratio <= 4.0:  # ignore wild outliers
+            _calibration = 0.5 * _calibration + 0.5 * ratio
+    return _calibration
+
+
+def reset_calibration():
+    global _calibration
+    _calibration = 1.0
+
+
 def count_messages(messages):
-    return sum(estimate_tokens(m.get("content") or "") for m in messages)
+    total = 0
+    for m in messages:
+        total += estimate_tokens(m.get("content") or "")
+        # Tool-call arguments are real context too: a 400k-char write_file
+        # argument must not count as zero tokens.
+        for call in m.get("tool_calls") or []:
+            fn = call.get("function") or {}
+            total += estimate_tokens(fn.get("name") or "")
+            total += estimate_tokens(fn.get("arguments") or "")
+    return int(total * _calibration)
 
 
 CONTEXT_WINDOW = 128_000
