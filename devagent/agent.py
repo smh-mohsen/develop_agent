@@ -10,8 +10,10 @@
 # context-overflow -> compact -> retry once.
 import inspect
 import json
+import os
 from types import SimpleNamespace
 
+from . import project_settings
 from .context.budget import calibrate, count_messages
 from .context.compact import maybe_compact
 from .llm import client, MODEL
@@ -158,7 +160,8 @@ class _StreamingRejected(Exception):
 
 
 def run_agent(messages, ask_user, on_event=None, mode="build",
-              stop_event=None, on_text=None, stream=False, usage_out=None):
+              stop_event=None, on_text=None, stream=False, usage_out=None,
+              checkpoint_manager=None):
     """Run the tool loop until the model answers.
 
     `on_event(kind, data)` is an optional observer used by the Web UI.
@@ -167,7 +170,10 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
     With `stream=True` (or `on_text`), model tokens stream via
     on_text / "text_delta" events; a provider that rejects streaming
     falls back to a plain call. `usage_out`, if given, accumulates
-    prompt/completion/total tokens for the turn.
+    prompt/completion/total tokens for the turn. `checkpoint_manager`, if
+    given, snapshots each file before its first write/edit of this turn
+    (see checkpoints.py); project rules/hooks are loaded fresh from
+    .devagent/settings.json for every tool call.
     """
     def emit(kind, **data):
         if on_event is not None:
@@ -246,7 +252,8 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
             try:
                 if stopped():
                     raise AgentStopped("stopped by user")
-                result = dispatch(call, ask_user, on_event, mode=mode)
+                result = dispatch(call, ask_user, on_event, mode=mode,
+                                  checkpoint_manager=checkpoint_manager)
             except BaseException:
                 # Repair history: every remaining call gets an error
                 # result, so the next turn does not die with a 400.
@@ -261,7 +268,17 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
     return "[stopped: hit the step limit]"
 
 
-def dispatch(call, ask_user, on_event=None, mode="build"):
+def dispatch(call, ask_user, on_event=None, mode="build",
+             checkpoint_manager=None, settings=None):
+    """Gate and run one tool call.
+
+    Project rules/hooks come from .devagent/settings.json, reloaded for
+    every call (``settings`` may inject a dict in tests).  Order: classify
+    (hard protections > deny/ask rules > sensitive/outside ask > allow
+    rules > defaults) -> user prompt when asked -> pre_tool hooks (nonzero
+    blocks) -> checkpoint snapshot for write/edit -> tool -> post_tool
+    hooks (output appended to the result the model sees).
+    """
     def emit(kind, **data):
         if on_event is not None:
             on_event(kind, data)
@@ -289,8 +306,17 @@ def dispatch(call, ask_user, on_event=None, mode="build"):
         return rejected(
             f"<tool_error>{name} is not available in {mode} mode</tool_error>",
             f"{mode} mode is read-only", decision=Decision.DENY, args=args)
-    decision, why = classify(name, args, ALLOWLIST)
-    meta = permission_meta(name, args)
+    project_dir = os.getcwd()
+    settings_error = None
+    if settings is None:
+        try:
+            settings = project_settings.load_settings(project_dir)
+        except project_settings.ProjectSettingsError as e:
+            settings, settings_error = project_settings.empty_settings(), str(e)
+    rules = project_settings.rules_of(settings)
+    decision, why = classify(name, args, ALLOWLIST, rules=rules,
+                             settings_error=settings_error)
+    meta = permission_meta(name, args, rules=rules)
     emit("tool_call", call_id=call.id, name=name, args=args,
          reason=why, decision=decision, meta=meta)
     if decision == Decision.DENY:
@@ -321,11 +347,32 @@ def dispatch(call, ask_user, on_event=None, mode="build"):
             content = "<tool_error>the user denied this action</tool_error>"
             emit("tool_result", call_id=call.id, content=content)
             return content
+    if settings_error is None:
+        block_reason = project_settings.run_pre_hooks(
+            settings, name, args, project_dir)
+        if block_reason:
+            content = (f"<tool_error>blocked by pre_tool hook: "
+                       f"{block_reason}</tool_error>")
+            emit("hook", phase="pre_tool", name=name, blocked=True,
+                 output=block_reason)
+            emit("tool_result", call_id=call.id, content=content)
+            return content
+    if checkpoint_manager is not None and name in ("write_file", "edit_file"):
+        # Snapshot before the first mutation of this file in the turn.
+        if checkpoint_manager.snapshot_before(args.get("path", "")):
+            emit("checkpoint", checkpoint=checkpoint_manager.summary())
     try:
         content = TOOLS[name](**args)  # finally: run it
     except TypeError as e:
         content = f"<tool_error>bad arguments for {name}: {e}</tool_error>"
     except Exception as e:  # a tool failure is data for the model, not a crash
         content = f"<tool_error>{type(e).__name__}: {e}</tool_error>"
+    if settings_error is None:
+        hook_output = project_settings.run_post_hooks(
+            settings, name, args, project_dir, content)
+        if hook_output:
+            emit("hook", phase="post_tool", name=name, blocked=False,
+                 output=hook_output)
+            content = f"{content}\n{hook_output}"
     emit("tool_result", call_id=call.id, content=content)
     return content
