@@ -1,0 +1,282 @@
+"""Per-turn file checkpoints and rollback.
+
+Before the first mutating ``write_file``/``edit_file`` of a turn touches a
+file, its current content (or the fact that it does not exist yet) is
+snapshotted; later files in the same turn are added before their first
+mutation.  One checkpoint per turn, stored as JSON under the state
+directory, keyed by project and session/chat::
+
+    <state_dir>/projects/<project>/checkpoints/<session>/<id>.json
+
+Rollback restores modified files to the snapshotted bytes and deletes
+files the turn created.  Changes made through the shell (``run_bash``) are
+NOT snapshotted -- only the file tools are.  At most ``MAX_CHECKPOINTS``
+checkpoints are kept per session; a file larger than ``MAX_FILE_BYTES`` is
+noted as skipped instead of copied.  Binary files are stored as-is
+(base64), so they roll back byte for byte.
+"""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import time
+import uuid
+
+from . import webstore
+from .tools.paths import is_inside, resolve
+
+MAX_CHECKPOINTS = 20
+MAX_FILE_BYTES = 1_000_000  # 1 MB per snapshotted file
+
+
+def _safe_session_id(session_id):
+    text = str(session_id or "default")
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", text):
+        return text
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    return f"session-{digest}"
+
+
+class CheckpointStore:
+    """All checkpoints of one session in one project."""
+
+    def __init__(self, state_dir, project_dir, session_id):
+        self.state_dir = state_dir
+        self.project_dir = os.path.realpath(project_dir)
+        self.session_id = _safe_session_id(session_id)
+        self.directory = os.path.join(
+            state_dir, "projects", webstore.project_key(self.project_dir),
+            "checkpoints", self.session_id)
+
+    # -- storage -------------------------------------------------------
+
+    def _path(self, checkpoint_id):
+        return os.path.join(self.directory, f"{checkpoint_id}.json")
+
+    def _write(self, checkpoint):
+        os.makedirs(self.directory, exist_ok=True)
+        if os.name != "nt":
+            # Snapshots may copy sensitive files; keep the store private.
+            for path in (os.path.dirname(os.path.dirname(self.directory)),
+                         os.path.dirname(self.directory), self.directory):
+                try:
+                    os.chmod(path, 0o700)
+                except OSError:
+                    pass
+        webstore._write_json(self._path(checkpoint["id"]), checkpoint)
+
+    def _read_all(self):
+        try:
+            names = os.listdir(self.directory)
+        except OSError:
+            return []
+        checkpoints = []
+        for name in names:
+            if not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(self.directory, name),
+                          encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, ValueError, UnicodeDecodeError):
+                continue
+            if isinstance(data, dict) and data.get("id"):
+                checkpoints.append(data)
+        checkpoints.sort(key=lambda c: (c.get("created_at", 0), c["id"]),
+                         reverse=True)  # newest first
+        return checkpoints
+
+    def prune(self, keep=MAX_CHECKPOINTS):
+        """Drop all but the newest ``keep`` checkpoints of this session."""
+        for old in self._read_all()[keep:]:
+            try:
+                os.unlink(self._path(old["id"]))
+            except OSError:
+                pass
+
+    # -- reading -------------------------------------------------------
+
+    def _display_path(self, absolute):
+        if is_inside(absolute, self.project_dir):
+            rel = os.path.relpath(absolute, self.project_dir)
+            return rel.replace(os.sep, "/")
+        return absolute
+
+    def summary(self, checkpoint):
+        files = []
+        for entry in checkpoint.get("files") or []:
+            files.append({
+                "path": self._display_path(entry.get("path", "")),
+                "existed": bool(entry.get("existed")),
+                "skipped": entry.get("skipped"),
+                "size": entry.get("size"),
+                "binary": bool(entry.get("binary")),
+            })
+        return {
+            "id": checkpoint["id"],
+            "created_at": checkpoint.get("created_at", 0),
+            "label": checkpoint.get("label", ""),
+            "files": files,
+            "file_count": len(files),
+            "skipped_count": sum(1 for f in files if f["skipped"]),
+        }
+
+    def list(self):
+        """Checkpoint summaries, newest first (no file contents)."""
+        return [self.summary(c) for c in self._read_all()]
+
+    def get(self, selector=None):
+        """Resolve a selector: None/''/1 -> newest, integer n -> n-th newest
+        (1-based, as listed), otherwise an id or unique id prefix."""
+        checkpoints = self._read_all()
+        if not checkpoints:
+            return None
+        if selector is None or selector == "":
+            return checkpoints[0]
+        if isinstance(selector, bool):
+            return None
+        if isinstance(selector, int) or str(selector).isdigit():
+            index = int(selector)
+            if 1 <= index <= len(checkpoints):
+                return checkpoints[index - 1]
+            return None
+        text = str(selector)
+        exact = [c for c in checkpoints if c["id"] == text]
+        if exact:
+            return exact[0]
+        prefixed = [c for c in checkpoints if c["id"].startswith(text)]
+        return prefixed[0] if len(prefixed) == 1 else None
+
+    # -- rollback --------------------------------------------------------
+
+    def rollback(self, selector=None):
+        """Restore one checkpoint. Returns a report dict, or None when the
+        selector matches no checkpoint."""
+        checkpoint = self.get(selector)
+        if checkpoint is None:
+            return None
+        report = {"checkpoint_id": checkpoint["id"],
+                  "label": checkpoint.get("label", ""),
+                  "restored": [], "deleted": [], "unchanged": [],
+                  "skipped": [], "errors": []}
+        try:
+            from .tools.fs import READ_STATE
+        except Exception:  # pragma: no cover - fs is always importable
+            READ_STATE = {}
+        for entry in checkpoint.get("files") or []:
+            absolute = entry.get("path", "")
+            display = self._display_path(absolute)
+            if entry.get("skipped"):
+                report["skipped"].append(
+                    {"path": display, "reason": entry["skipped"]})
+                continue
+            try:
+                if entry.get("existed"):
+                    content = base64.b64decode(entry.get("content_b64") or "")
+                    current = None
+                    if os.path.isfile(absolute):
+                        with open(absolute, "rb") as f:
+                            current = f.read()
+                    if current == content:
+                        report["unchanged"].append(display)
+                    else:
+                        parent = os.path.dirname(absolute)
+                        if parent:
+                            os.makedirs(parent, exist_ok=True)
+                        with open(absolute, "wb") as f:
+                            f.write(content)
+                        report["restored"].append(display)
+                else:
+                    if os.path.isfile(absolute) or os.path.islink(absolute):
+                        os.unlink(absolute)
+                        report["deleted"].append(display)
+                    elif os.path.exists(absolute):
+                        report["errors"].append(
+                            {"path": display,
+                             "error": "مسیر حالا یک پوشه است و حذف نشد."})
+                    else:
+                        report["unchanged"].append(display)
+            except OSError as e:
+                report["errors"].append({"path": display, "error": str(e)})
+            # Force a fresh read before the next edit of a rolled-back file.
+            READ_STATE.pop(absolute, None)
+            READ_STATE.pop(display, None)
+        return report
+
+
+class CheckpointManager:
+    """Collects one turn's snapshot; created fresh for every turn."""
+
+    def __init__(self, store, label=""):
+        self.store = store
+        self.label = " ".join(str(label or "").split())[:120]
+        self.checkpoint = None  # created lazily on the first mutation
+        self._seen = set()
+
+    @property
+    def checkpoint_id(self):
+        return self.checkpoint["id"] if self.checkpoint else None
+
+    def snapshot_before(self, path):
+        """Snapshot ``path`` before its first mutation this turn.
+
+        Returns True only when this call created the checkpoint (so the
+        caller can announce it once).  Snapshot failures are recorded as
+        skipped entries; they never block the edit itself.
+        """
+        if not path:
+            return False
+        absolute = resolve(path)
+        if absolute in self._seen:
+            return False
+        self._seen.add(absolute)
+        created = False
+        if self.checkpoint is None:
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            self.checkpoint = {
+                "id": f"{stamp}-{uuid.uuid4().hex[:8]}",
+                "created_at": time.time(),
+                "session_id": self.store.session_id,
+                "project_dir": self.store.project_dir,
+                "label": self.label,
+                "files": [],
+            }
+            created = True
+        entry = {"path": absolute, "existed": os.path.isfile(absolute),
+                 "skipped": None, "size": None, "binary": False,
+                 "content_b64": None}
+        if os.path.isdir(absolute):
+            entry["existed"] = True
+            entry["skipped"] = "پوشه است و نسخهٔ پشتیبان گرفته نشد."
+        elif entry["existed"]:
+            try:
+                size = os.path.getsize(absolute)
+                entry["size"] = size
+                if size > MAX_FILE_BYTES:
+                    entry["skipped"] = (
+                        f"حجم فایل ({size:,} بایت) بیش از سقف "
+                        f"{MAX_FILE_BYTES:,} بایت است و نسخهٔ پشتیبان "
+                        "گرفته نشد.")
+                else:
+                    with open(absolute, "rb") as f:
+                        content = f.read()
+                    entry["binary"] = b"\x00" in content
+                    entry["content_b64"] = base64.b64encode(
+                        content).decode("ascii")
+            except OSError as e:
+                entry["skipped"] = f"خواندن فایل برای پشتیبان ممکن نشد: {e}"
+        self.checkpoint["files"].append(entry)
+        try:
+            self.store._write(self.checkpoint)
+            if created:
+                self.store.prune()
+        except OSError:
+            pass  # a failed snapshot must not break the turn
+        return created
+
+    def summary(self):
+        if self.checkpoint is None:
+            return None
+        return self.store.summary(self.checkpoint)
