@@ -5,6 +5,7 @@ import signal
 import subprocess
 
 MAX_OUT = 30_000  # chars kept from combined output
+STOP_EVENT = None  # set by the agent loop; stop button kills the tree
 
 
 def _kill_tree(proc):
@@ -23,12 +24,25 @@ def _kill_tree(proc):
 def run_bash(command, reason="", timeout_s=120):
     timeout_s = min(timeout_s or 120, 600)
     kwargs = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                  stdin=subprocess.DEVNULL,
                   text=True, encoding="utf-8", errors="replace")
     if os.name != "nt":
         kwargs["start_new_session"] = True  # own process group, so we can kill the tree
+    proc = subprocess.Popen(command, shell=True, **kwargs)
     try:
-        proc = subprocess.Popen(command, shell=True, **kwargs)
-        stdout, stderr = proc.communicate(timeout=timeout_s)
+        waited = 0.0
+        while True:
+            try:
+                stdout, stderr = proc.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                waited += 0.2
+                if STOP_EVENT is not None and STOP_EVENT.is_set():
+                    _kill_tree(proc)
+                    proc.communicate()
+                    return "<tool_error>قطع شد: command stopped by user</tool_error>"
+                if waited >= timeout_s:
+                    raise
     except subprocess.TimeoutExpired:
         _kill_tree(proc)
         try:

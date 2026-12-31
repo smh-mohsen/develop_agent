@@ -43,6 +43,8 @@
     composer: $("composer"),
     promptInput: $("promptInput"),
     sendBtn: $("sendBtn"),
+    stopBtn: $("stopBtn"),
+    allowlistBar: $("allowlistBar"),
     composerStatus: $("composerStatus"),
     composerStatusText: $("composerStatusText"),
     attachBtn: $("attachBtn"),
@@ -403,8 +405,35 @@
   }
 
   function updateAllowlist() {
-    // The trust-boundary sidebar panel was removed; state stays in sync for
-    // permission handling.
+    const bar = els.allowlistBar;
+    if (!bar) return;
+    bar.textContent = "";
+    if (!state.allowlist.length) { bar.hidden = true; return; }
+    bar.hidden = false;
+    bar.appendChild(span("allowlist-title", "مجوزهای همیشگی این گفتگو:"));
+    state.allowlist.forEach((entry) => {
+      const chip = span("allowlist-chip", "");
+      chip.appendChild(span("", entry));
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "لغو";
+      btn.setAttribute("aria-label", `لغو مجوز ${entry}`);
+      btn.addEventListener("click", async () => {
+        try {
+          const res = await fetch("/api/allowlist/revoke", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ entry }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.message || "لغو مجوز ناموفق بود.");
+          applyAllowlist(data.allowlist || []);
+          toast("مجوز همیشگی لغو شد.", "good");
+        } catch (err) { toast(err.message || "خطا در لغو مجوز.", "error"); }
+      });
+      chip.appendChild(btn);
+      bar.appendChild(chip);
+    });
   }
 
   // ------------------------------------------------------------------
@@ -1244,6 +1273,7 @@
 
     const hasDraft = els.promptInput.value.trim().length > 0 || state.attachments.length > 0;
     els.sendBtn.disabled = !(canSend() && hasDraft);
+    if (els.stopBtn) els.stopBtn.hidden = !(state.busy || state.compacting);
     const blockTools = !editable || state.busy || state.compacting;
     const blockChats = blockTools || state.chatActionBusy;
     els.compactBtn.disabled = blockTools;
@@ -1487,7 +1517,7 @@
       renderChat();
     }
     if (wasPending && wasPending.id === ev.id) {
-      if (ev.decision === "always") toast("برای تمام این نشست به‌خاطر سپرده شد.", "good");
+      if (ev.decision === "always") toast("برای این گفتگو ذخیره شد؛ از نوار زیر پیام قابل لغو است.", "good");
       else if (ev.decision === "yes") toast("اجازه داده شد؛ ابزار در حال اجراست.", "info");
       else toast("درخواست رد شد؛ ایجنت نتیجه را می‌بیند.", "info");
     }
@@ -1804,6 +1834,13 @@
       try { pre.textContent = JSON.stringify(args, null, 2); } catch (_) { pre.textContent = String(args); }
       body.appendChild(pre);
     }
+    if (permission.sensitive) {
+      body.appendChild(div("perm-warning",
+        "⚠ فایل حساس است؛ محتوایش برای مدل فرستاده می‌شود و «همیشه» برایش وجود ندارد."));
+    }
+    if (permission.outside_project) {
+      body.appendChild(div("perm-warning", "⚠ این مسیر بیرون پوشهٔ پروژه است."));
+    }
     card.appendChild(body);
 
     const actions = div("perm-actions");
@@ -1817,13 +1854,15 @@
       btn.addEventListener("click", () => answerPermission(permission, decision, actions));
       return btn;
     };
-    actions.append(
-      makeButton("اجازه بده", "btn-allow", "yes", "y"),
-      makeButton("همیشه اجازه بده", "btn-always", "always", "a"),
-      makeButton("رد کن", "btn-deny", "no", "n")
-    );
+    actions.append(makeButton("اجازه بده", "btn-allow", "yes", "y"));
+    if (permission.always_allowed !== false) {
+      actions.append(makeButton("همیشه اجازه بده", "btn-always", "always", "a"));
+    }
+    actions.append(makeButton("رد کن", "btn-deny", "no", "n"));
     card.appendChild(actions);
-    card.appendChild(div("perm-note", "«همیشه» تا پایان این نشست به‌خاطر سپرده می‌شود · کلیدهای سریع: y / a / n"));
+    card.appendChild(div("perm-note", permission.always_allowed === false
+      ? "برای این مورد «همیشه» وجود ندارد · کلیدهای سریع: y / n"
+      : "«همیشه» برای این گفتگو ذخیره می‌شود و از نوار زیر پیام قابل لغو است · کلیدهای سریع: y / a / n"));
     return card;
   }
 
@@ -2188,6 +2227,15 @@
 
     els.refreshContextBtn.addEventListener("click", () => refreshContext(true));
     els.compactBtn.addEventListener("click", compactNow);
+    if (els.stopBtn) els.stopBtn.addEventListener("click", async () => {
+      els.stopBtn.disabled = true;
+      try {
+        await fetch("/api/stop", { method: "POST",
+          headers: { "Content-Type": "application/json" }, body: "{}" });
+        toast("درخواست توقف فرستاده شد.", "good");
+      } catch (_) { toast("توقف ناموفق بود.", "error"); }
+      els.stopBtn.disabled = false;
+    });
     els.newChatBtn.addEventListener("click", createNewChat);
     if (els.newChatMiniBtn) els.newChatMiniBtn.addEventListener("click", createNewChat);
 

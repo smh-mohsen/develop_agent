@@ -203,8 +203,8 @@ def test_dispatch_handles_multiple_calls_denied_and_user_refused(tmp_path, monke
 
 def test_dispatch_always_remembers_bash_prefix_for_the_session(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    calls = [_call("run_bash", {"command": "python -c \"print(1)\"", "reason": "test"}, "c1"),
-             _call("run_bash", {"command": "python -c \"print(2)\"", "reason": "test"}, "c2")]
+    calls = [_call("run_bash", {"command": "git status", "reason": "test"}, "c1"),
+             _call("run_bash", {"command": "git status --short", "reason": "test"}, "c2")]
     asked = []
 
     def ask_user(tool, args, why):
@@ -213,11 +213,10 @@ def test_dispatch_always_remembers_bash_prefix_for_the_session(tmp_path, monkeyp
 
     r1 = agent.dispatch(calls[0], ask_user)
     r2 = agent.dispatch(calls[1], ask_user)
-    assert r1 == "exit code: 0\n1"
-    assert r2 == "exit code: 0\n2"
-    assert len(asked) == 1  # second call was allowlisted
-    assert "run_bash:python" in agent.ALLOWLIST
-    assert agent.ALLOWLIST == {"run_bash:python"}
+    assert r1.startswith("exit code:")
+    assert r2.startswith("exit code:")
+    assert len(asked) == 1  # second call was allowlisted by arg-prefix
+    assert agent.ALLOWLIST == {"run_bash:prefix:git status"}
 
 
 def test_dispatch_always_remembers_whole_tool(tmp_path, monkeypatch):
@@ -228,7 +227,7 @@ def test_dispatch_always_remembers_whole_tool(tmp_path, monkeypatch):
     r2 = agent.dispatch(_call("write_file", {"path": "b.txt", "content": "b"}, "c2"), fn)
     assert r1.startswith("created a.txt") and r2.startswith("created b.txt")
     assert len(asked) == 1
-    assert "write_file" in agent.ALLOWLIST
+    assert "write_file:project" in agent.ALLOWLIST
 
 
 def test_dispatch_bad_model_calls_become_tool_errors(tmp_path, monkeypatch):

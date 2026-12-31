@@ -163,12 +163,14 @@
                 </div>
               </div>
 
+              <button class="send-btn stop-btn" id="stopBtn" type="button" aria-label="توقف" title="توقف نوبت جاری" hidden>■</button>
               <button class="send-btn" id="sendBtn" type="submit" aria-label="ارسال پیام" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
               </button>
             </div>
           </form>
 
+          <div class="allowlist-bar" id="allowlistBar" hidden></div>
           <div class="composer-footer">
             <div class="composer-project">
               <span class="project-mark" aria-hidden="true">
@@ -226,7 +228,7 @@
           <h3>درخواست مجوز</h3>
           <ul class="perm-help">
             <li><kbd>y</kbd><span><b>اجازه بده</b> — فقط همین یک بار</span></li>
-            <li><kbd>a</kbd><span><b>همیشه اجازه بده</b> — تا پایان این نشست به‌خاطر سپرده می‌شود</span></li>
+            <li><kbd>a</kbd><span><b>همیشه اجازه بده</b> — برای این گفتگو ذخیره می‌شود و از نوار زیر پیام قابل لغو است</span></li>
             <li><kbd>n</kbd><span><b>رد کن</b> — ایجنت خطا را می‌بیند و مسیر دیگری انتخاب می‌کند</span></li>
           </ul>
         </section>

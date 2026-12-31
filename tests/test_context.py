@@ -259,9 +259,8 @@ def test_compact_handles_empty_summary(monkeypatch):
     fake = FakeClient(None)
     monkeypatch.setattr(compact_mod, "client", fake)
     msgs = [{"role": "system", "content": "S"}, *_history(7)]
-    new = compact_mod.compact(msgs)
-    assert "None" not in new[1]["content"]
-    assert new[1]["content"].startswith("[Earlier conversation was compacted")
+    with pytest.raises(ValueError, match="empty summary"):
+        compact_mod.compact(msgs)
 
 
 def test_maybe_compact_is_noop_under_threshold(monkeypatch, capsys):
