@@ -200,10 +200,25 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
         def call_model():
             if stream or on_text is not None:
                 try:
-                    return _call_model_streaming(messages, specs, emit,
+                    resp = _call_model_streaming(messages, specs, emit,
                                                  on_text)
                 except _StreamingRejected:
                     return _call_model(messages, specs)
+                if not (resp["content"] or "").strip() \
+                        and not resp["tool_calls"]:
+                    # Some providers/models stream only reasoning or
+                    # nothing at all; a plain call often works. Retry
+                    # once non-streaming (reasoning is never surfaced
+                    # as the answer) and merge both usages.
+                    plain = _call_model(messages, specs)
+                    if resp["usage"] and plain["usage"]:
+                        plain["usage"] = {
+                            k: resp["usage"][k] + plain["usage"][k]
+                            for k in plain["usage"]}
+                    elif resp["usage"]:
+                        plain["usage"] = resp["usage"]
+                    return plain
+                return resp
             return _call_model(messages, specs)
         try:
             resp = call_model()
@@ -245,7 +260,8 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
             if finish == "content_filter":
                 return "[error: model response was blocked by content filter]"
             if not (content or "").strip():
-                return "[error: model returned an empty response]"
+                return ("[error: model returned an empty response "
+                        f"(finish_reason={finish})]")
             return content
         calls = list(resp["tool_calls"])
         for i, call in enumerate(calls):  # honor EVERY call w/ a result

@@ -112,6 +112,52 @@ def test_streaming_rejected_falls_back(monkeypatch):
     assert len(client.calls) == 2
 
 
+def _plain_client(plain_content, finish="stop"):
+    plain = SimpleNamespace(choices=[SimpleNamespace(
+        message=SimpleNamespace(content=plain_content, tool_calls=None),
+        finish_reason=finish)], usage=_usage(7, 2))
+
+    class Client:
+        def __init__(self):
+            self.calls = []
+            self.chat = SimpleNamespace(
+                completions=SimpleNamespace(create=self._create))
+
+        def _create(self, **kwargs):
+            self.calls.append(kwargs)
+            if kwargs.get("stream"):
+                # Reasoning-only / empty stream: no content deltas.
+                return iter([_chunk(finish="stop", usage=_usage(10, 0))])
+            return plain
+
+    return Client()
+
+
+def test_empty_stream_falls_back_to_plain_call(monkeypatch):
+    client = _plain_client("plain answer")
+    monkeypatch.setattr(agent, "client", client)
+    messages = [{"role": "system", "content": "S"},
+                {"role": "user", "content": "hi"}]
+    usage_out = {}
+    answer = agent.run_agent(messages, lambda *a: "yes", stream=True,
+                             usage_out=usage_out)
+    assert answer == "plain answer"
+    assert len(client.calls) == 2
+    assert usage_out == {"prompt_tokens": 17, "completion_tokens": 2,
+                         "total_tokens": 19}
+
+
+def test_empty_stream_and_plain_error_names_finish_reason(monkeypatch):
+    client = _plain_client(None, finish="stop")
+    monkeypatch.setattr(agent, "client", client)
+    messages = [{"role": "system", "content": "S"},
+                {"role": "user", "content": "hi"}]
+    answer = agent.run_agent(messages, lambda *a: "yes", stream=True)
+    assert "empty response" in answer
+    assert "finish_reason=stop" in answer
+    assert len(client.calls) == 2
+
+
 def test_cost_only_when_priced():
     usage = {"prompt_tokens": 1_000_000, "completion_tokens": 500_000,
              "total_tokens": 1_500_000}
