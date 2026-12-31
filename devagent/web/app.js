@@ -25,6 +25,9 @@
     ctxConversation: $("ctxConversation"),
     ctxMessages: $("ctxMessages"),
     ctxThreshold: $("ctxThreshold"),
+    ctxBarSystem: $("ctxBarSystem"),
+    ctxBarConversation: $("ctxBarConversation"),
+    ctxBarPercent: $("ctxBarPercent"),
     refreshContextBtn: $("refreshContextBtn"),
     compactBtn: $("compactBtn"),
     compactBtnLabel: $("compactBtnLabel"),
@@ -71,6 +74,12 @@
     cwdInput: $("cwdInput"),
     cwdCurrent: $("cwdCurrent"),
     cwdError: $("cwdError"),
+    cwdBrowseBtn: $("cwdBrowseBtn"),
+    dirBrowser: $("dirBrowser"),
+    dirBrowserPath: $("dirBrowserPath"),
+    dirList: $("dirList"),
+    dirUpBtn: $("dirUpBtn"),
+    dirSelectBtn: $("dirSelectBtn"),
     closeCwdBtn: $("closeCwdBtn"),
     cancelCwdBtn: $("cancelCwdBtn"),
     saveCwdBtn: $("saveCwdBtn"),
@@ -419,6 +428,9 @@
     els.ctxPercent.textContent = `${faNum(Math.round(pct))}٪`;
     els.meterSystem.style.width = `${sysPct}%`;
     els.meterConversation.style.width = `${convPct}%`;
+    if (els.ctxBarSystem) els.ctxBarSystem.style.width = `${sysPct}%`;
+    if (els.ctxBarConversation) els.ctxBarConversation.style.width = `${convPct}%`;
+    if (els.ctxBarPercent) els.ctxBarPercent.textContent = `${faNum(Math.round(pct))}٪`;
     els.meterMarker.style.setProperty("inset-inline-start", `${clamp((100 * compactAt) / windowSize)}%`);
     els.ctxSystem.textContent = faNum(ctx.system || 0);
     els.ctxConversation.textContent = faNum(ctx.conversation || 0);
@@ -1393,6 +1405,68 @@
       if (els.cwdDialog.open) els.cwdDialog.close();
     } else {
       els.cwdDialog.removeAttribute("open");
+    }
+  }
+
+  let dirBrowserPath = "";
+  let dirBrowserParent = "";
+
+  async function loadDirectories(path) {
+    if (!els.dirList) return;
+    els.dirList.textContent = "";
+    const loading = document.createElement("div");
+    loading.className = "dir-empty";
+    loading.textContent = "در حال خواندن پوشه‌ها…";
+    els.dirList.appendChild(loading);
+    try {
+      const q = path ? `?path=${encodeURIComponent(path)}` : "";
+      const res = await fetch(`/api/directories${q}`, { headers: { Accept: "application/json" } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "خواندن پوشه‌ها ممکن نشد.");
+      dirBrowserPath = data.path || "";
+      dirBrowserParent = data.parent || "";
+      if (els.dirBrowserPath) {
+        els.dirBrowserPath.textContent = dirBrowserPath;
+        els.dirBrowserPath.title = dirBrowserPath;
+      }
+      if (els.dirUpBtn) els.dirUpBtn.disabled = !dirBrowserParent;
+      els.dirList.textContent = "";
+      const dirs = Array.isArray(data.directories) ? data.directories : [];
+      if (!dirs.length) {
+        const empty = document.createElement("div");
+        empty.className = "dir-empty";
+        empty.textContent = "زیرپوشه‌ای اینجا نیست.";
+        els.dirList.appendChild(empty);
+      }
+      for (const d of dirs) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "dir-item";
+        btn.setAttribute("role", "option");
+        btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>';
+        const label = document.createElement("span");
+        label.textContent = d.name;
+        label.dir = "auto";
+        btn.appendChild(label);
+        btn.addEventListener("click", () => loadDirectories(d.path));
+        els.dirList.appendChild(btn);
+      }
+    } catch (err) {
+      els.dirList.textContent = "";
+      const empty = document.createElement("div");
+      empty.className = "dir-empty";
+      empty.textContent = err.message || "خواندن پوشه‌ها ممکن نشد.";
+      els.dirList.appendChild(empty);
+    }
+  }
+
+  function toggleDirBrowser() {
+    if (!els.dirBrowser) return;
+    const opening = els.dirBrowser.hidden;
+    els.dirBrowser.hidden = !opening;
+    if (opening) {
+      const typed = String(els.cwdInput ? els.cwdInput.value : "").trim();
+      loadDirectories(typed || (state.project && state.project.cwd) || "");
     }
   }
 
@@ -2473,6 +2547,15 @@
     if (els.closeCwdBtn) els.closeCwdBtn.addEventListener("click", closeCwdDialog);
     if (els.cancelCwdBtn) els.cancelCwdBtn.addEventListener("click", closeCwdDialog);
     if (els.cwdForm) els.cwdForm.addEventListener("submit", changeCwd);
+    if (els.cwdBrowseBtn) els.cwdBrowseBtn.addEventListener("click", toggleDirBrowser);
+    if (els.dirUpBtn) els.dirUpBtn.addEventListener("click", () => {
+      if (dirBrowserParent) loadDirectories(dirBrowserParent);
+    });
+    if (els.dirSelectBtn) els.dirSelectBtn.addEventListener("click", () => {
+      if (dirBrowserPath && els.cwdInput) els.cwdInput.value = dirBrowserPath;
+      if (els.dirBrowser) els.dirBrowser.hidden = true;
+      if (els.cwdInput) els.cwdInput.focus();
+    });
     if (els.cwdDialog) {
       els.cwdDialog.addEventListener("click", (e) => {
         if (e.target === els.cwdDialog) closeCwdDialog();
