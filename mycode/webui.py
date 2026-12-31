@@ -11,17 +11,20 @@ Run it with:  python main.py --web
 import copy
 import json
 import os
+import hmac
+import inspect
 import queue
+import secrets
 import subprocess
 import threading
 import time
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__, llm, webstore
-from .agent import ALLOWLIST, clear_allowlist, run_agent
+from .agent import ALLOWLIST, AgentStopped, clear_allowlist, run_agent
 from .context.budget import COMPACT_AT, CONTEXT_WINDOW, context_breakdown
 from .context.compact import compact
 from .context.prefetch import project_snapshot
@@ -42,6 +45,8 @@ MAX_TIMELINE_OUTPUT = 16000
 MAX_ATTACHMENTS = 5
 MAX_ATTACHMENT_CHARS = 200_000
 MAX_ATTACHMENT_TOTAL = 400_000
+PERMISSION_TIMEOUT_S = 300  # unanswered permission auto-denies
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 AGENT_MODES = {
     "build": "سازنده",
@@ -169,6 +174,8 @@ class AgentSession:
         self.closed = False
         self.first_turn = True
         self.pending_permission = None
+        self.stop_event = threading.Event()
+        self.permission_timeout = PERMISSION_TIMEOUT_S
         self._pending = {}          # permission id -> {event, decision, item_id}
         self._tool_items = {}       # tool_call id -> timeline item id
         self._current_tool_item = None
@@ -266,7 +273,13 @@ class AgentSession:
         title = raw.get("title")
         title = " ".join(str(title or "").split())[:80] or DEFAULT_CHAT_TITLE
         allowlist = raw.get("allowlist")
-        allowlist = [str(x) for x in allowlist] if isinstance(allowlist, list) else []
+        # Drop legacy first-word/tool-name entries: they are broader than
+        # the scoped keys and must not silently survive.
+        allowlist = [str(x) for x in allowlist
+                     if isinstance(x, str) and (":project" in x
+                     or x.startswith("run_bash:exact:")
+                     or x.startswith("run_bash:prefix:"))] \
+            if isinstance(allowlist, list) else []
         first_turn = raw.get("first_turn")
         if not isinstance(first_turn, bool):
             first_turn = not any(it.get("kind") == "user" for it in timeline)
@@ -700,6 +713,7 @@ class AgentSession:
             if self.busy:
                 raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
             self.busy = True
+            self.stop_event.clear()
             chat = self.chats[self.active_chat_id]
             if chat.get("title") == DEFAULT_CHAT_TITLE:
                 title_source = text or normalised_attachments[0]["name"]
@@ -743,8 +757,15 @@ class AgentSession:
         answer = None
         error = None
         try:
-            answer = run_agent(self.messages, self.ask_user,
-                               on_event=self._on_agent_event)
+            kwargs = {"on_event": self._on_agent_event}
+            params = inspect.signature(run_agent).parameters
+            if "mode" in params:
+                kwargs["mode"] = self.mode
+            if "stop_event" in params:
+                kwargs["stop_event"] = self.stop_event
+            answer = run_agent(self.messages, self.ask_user, **kwargs)
+        except AgentStopped:
+            answer = "[stopped: قطع شد]"
         except Exception as e:  # API/network failure is shown, not fatal
             error = f"{type(e).__name__}: {e}"
         with self.lock:
@@ -756,7 +777,8 @@ class AgentSession:
                 text = answer if isinstance(answer, str) else ""
                 if not text:
                     text = "پاسخی از مدل دریافت نشد."
-                stopped = text == "[stopped: hit the step limit]"
+                stopped = text.startswith("[stopped:") or \
+                    text.startswith("[error:")
                 item = {"id": self._new_id_locked(), "kind": "assistant",
                         "content": text,
                         "tone": "warn" if stopped else "normal"}
@@ -842,15 +864,19 @@ class AgentSession:
     # permissions (blocking, answered by POST /api/permission)
     # ------------------------------------------------------------------
 
-    def ask_user(self, tool, args, why):
+    def ask_user(self, tool, args, why, meta=None):
         perm_id = "p" + uuid.uuid4().hex[:10]
         event = threading.Event()
         with self.lock:
             if self.closed:
                 return "no"
             item_id = self._current_tool_item
+            meta = meta or {}
             permission = {"id": perm_id, "tool": tool, "args": args,
-                          "why": why, "item_id": item_id}
+                          "why": why, "item_id": item_id,
+                          "sensitive": bool(meta.get("sensitive")),
+                          "outside_project": bool(meta.get("outside_project")),
+                          "always_allowed": bool(meta.get("always_allowed", True))}
             self.pending_permission = permission
             entry = {"event": event, "decision": "no", "resolved": False,
                      "item_id": item_id}
@@ -866,7 +892,8 @@ class AgentSession:
                 })
             self._emit_locked({"type": "permission_request",
                                "permission": copy.deepcopy(permission)})
-        event.wait()
+        if not event.wait(timeout=self.permission_timeout):
+            self.resolve_permission(perm_id, "no")  # auto-deny
         with self.lock:
             self._pending.pop(perm_id, None)
             return entry["decision"]
@@ -879,6 +906,9 @@ class AgentSession:
             if entry is None or entry.get("resolved") or self.closed:
                 return False
             entry["resolved"] = True
+            if decision == "always" and self.pending_permission and \
+                    not self.pending_permission.get("always_allowed", True):
+                decision = "yes"  # run once, never remember
             entry["decision"] = decision
             item = self._find_item_locked(entry.get("item_id"))
             patch = {"permission_id": None}
@@ -902,6 +932,29 @@ class AgentSession:
     # manual commands
     # ------------------------------------------------------------------
 
+    def stop_turn(self):
+        """Stop button: interrupt the running turn and deny any pending
+        permission so the worker thread can unwind immediately."""
+        with self.lock:
+            self.stop_event.set()
+            for perm_id, entry in list(self._pending.items()):
+                if not entry.get("resolved"):
+                    entry["resolved"] = True
+                    entry["decision"] = "no"
+                    entry["event"].set()
+            self.pending_permission = None
+            self._emit_locked({"type": "stop_requested"})
+            return True
+
+    def revoke_allowlist(self, entry):
+        with self.lock:
+            ALLOWLIST.discard(entry)
+            self._sync_active_locked()
+            self._persist_locked()
+            self._emit_locked({"type": "allowlist",
+                               "allowlist": sorted(ALLOWLIST)})
+            return sorted(ALLOWLIST)
+
     def compact_now(self):
         with self.lock:
             if self.closed:
@@ -909,6 +962,7 @@ class AgentSession:
             if self.busy:
                 raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
             self.busy = True
+            self.stop_event.clear()
             before = context_breakdown(self.messages)["total"]
             self._emit_locked({"type": "turn_start"})
         error = None
@@ -1012,7 +1066,7 @@ class WebHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
-    def _send_file(self, path):
+    def _send_file(self, path, set_token_cookie=False):
         ext = os.path.splitext(path)[1].lower()
         ctype = STATIC_TYPES.get(ext, "application/octet-stream")
         try:
@@ -1036,6 +1090,11 @@ class WebHandler(BaseHTTPRequestHandler):
                 "'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
                 "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
                 "form-action 'self'")
+        if set_token_cookie and getattr(self.server, "token", None):
+            self.send_header(
+                "Set-Cookie",
+                f"mycode_token={self.server.token}; Path=/; HttpOnly; "
+                "SameSite=Strict")
         self.end_headers()
         try:
             self.wfile.write(data)
@@ -1074,6 +1133,36 @@ class WebHandler(BaseHTTPRequestHandler):
         parsed = urlparse(origin)
         return parsed.scheme in ("http", "https") and parsed.netloc.lower() == host
 
+    def _host_ok(self):
+        host = (self.headers.get("Host") or "").strip().lower()
+        hostname = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+        return hostname in LOOPBACK_HOSTS
+
+    def _token_ok(self):
+        token = getattr(self.server, "token", None)
+        if not token:
+            return True
+        supplied = self.headers.get("X-Mycode-Token") or ""
+        if not supplied:
+            qs = parse_qs(urlparse(self.path).query)
+            supplied = (qs.get("token") or [""])[0]
+        if not supplied:
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                part = part.strip()
+                if part.startswith("mycode_token="):
+                    supplied = part[len("mycode_token="):]
+        return bool(supplied) and hmac.compare_digest(supplied, token)
+
+    def _auth_ok(self):
+        if not self._host_ok():
+            self._send_error_json(403, "bad_host", "Host is not allowed")
+            return False
+        if not self._token_ok():
+            self._send_error_json(401, "bad_token",
+                                  "توکن دسترسی معتبر نیست؛ لینک چاپ‌شده در ترمینال را باز کنید.")
+            return False
+        return True
+
     def _discard_body(self):
         """Drain a small request body before closing, avoiding TCP resets."""
         try:
@@ -1091,13 +1180,15 @@ class WebHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = unquote(urlparse(self.path).path)
         session = self.server.session
+        if not self._auth_ok():
+            return
 
         if path in ("/", "/index.html"):
             asset = _safe_file(STATIC_ROOT, "index.html")
             if asset is None:
                 self._send_error_json(500, "missing_ui", "index.html is missing")
             else:
-                self._send_file(asset)
+                self._send_file(asset, set_token_cookie=True)
             return
         if path.startswith("/static/"):
             rel = path[len("/static/"):]
@@ -1171,6 +1262,10 @@ class WebHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = unquote(urlparse(self.path).path)
         session = self.server.session
+        if not self._auth_ok():
+            self._discard_body()
+            self.close_connection = True
+            return
         if not self._origin_ok():
             self._discard_body()
             self.close_connection = True
@@ -1217,6 +1312,20 @@ class WebHandler(BaseHTTPRequestHandler):
             else:
                 self._send_error_json(409, "no_such_permission",
                                       "این درخواست مجوز دیگر فعال نیست.")
+            return
+
+        if path == "/api/stop":
+            session.stop_turn()
+            self._send_json(200, {"ok": True})
+            return
+
+        if path == "/api/allowlist/revoke":
+            entry = data.get("entry")
+            if not isinstance(entry, str) or not entry:
+                self._send_error_json(400, "bad_request", "entry is required")
+                return
+            self._send_json(200, {"ok": True,
+                                  "allowlist": session.revoke_allowlist(entry)})
             return
 
         if path == "/api/compact":
@@ -1342,8 +1451,9 @@ class WebServer(ThreadingHTTPServer):
     # between two servers). Only enable address reuse on POSIX.
     allow_reuse_address = os.name != "nt"
 
-    def __init__(self, address, session):
+    def __init__(self, address, session, token=None):
         self.session = session
+        self.token = token or secrets.token_urlsafe(24)
         super().__init__(address, WebHandler)
 
 
@@ -1364,7 +1474,7 @@ def _apply_saved_settings(state_dir):
 
 
 def create_server(cwd, host="127.0.0.1", port=8765, prefetch=True,
-                  prefetch_files=40, state_dir=None):
+                  prefetch_files=40, state_dir=None, token=None):
     """Create (but do not start) a WebServer + AgentSession for `cwd`."""
     os.chdir(cwd)
     state_dir = (os.path.abspath(state_dir) if state_dir
@@ -1374,7 +1484,7 @@ def create_server(cwd, host="127.0.0.1", port=8765, prefetch=True,
                            prefetch_files=prefetch_files,
                            state_dir=state_dir)
     try:
-        server = WebServer((host, port), session)
+        server = WebServer((host, port), session, token=token)
     except Exception:
         session.close()
         raise
@@ -1396,7 +1506,7 @@ def run_web(cwd, host="127.0.0.1", port=8765, prefetch=True,
                                     prefetch_files=prefetch_files,
                                     state_dir=state_dir)
     actual_port = server.server_address[1]
-    url = _browser_url(host, actual_port)
+    url = _browser_url(host, actual_port) + f"?token={server.token}"
     print(f"mycode web UI {__version__}")
     print(f"  local:     {url}")
     print(f"  project:   {os.getcwd()}")
