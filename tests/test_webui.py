@@ -63,6 +63,8 @@ class FakeCompletions:
 
     def create(self, **kwargs):
         self.calls.append(copy.deepcopy(kwargs))
+        if kwargs.get("stream"):
+            raise RuntimeError("streaming not supported by fake")
         if not self.script:
             raise AssertionError("model called more times than the test script allows")
         return SimpleNamespace(choices=[SimpleNamespace(message=self.script.pop(0))])
@@ -340,7 +342,7 @@ def test_session_with_real_run_agent_emits_tool_activity(tmp_path, monkeypatch):
         types = [e["type"] for e in events]
         assert types == [
             "item", "turn_start", "item", "item_update", "allowlist",
-            "item", "context", "turn_done",
+            "step", "item", "context", "turn_done",
         ]
         tool_call_item = events[2]["item"]
         assert tool_call_item["kind"] == "tool"
@@ -352,7 +354,8 @@ def test_session_with_real_run_agent_emits_tool_activity(tmp_path, monkeypatch):
         assert call_update["patch"]["status"] == "done"
         assert "hello from file" in call_update["patch"]["output"]
         assert events[4]["allowlist"] == []
-        assert events[5]["item"]["content"] == "done"
+        assert events[5]["type"] == "step"
+        assert events[6]["item"]["content"] == "done"
 
         snap = session.snapshot()
         assert [it["kind"] for it in snap["timeline"]] == ["user", "tool", "assistant"]

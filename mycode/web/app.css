@@ -3272,3 +3272,7 @@ kbd {
 .allowlist-chip button { background: none; border: none; cursor: pointer;
   color: inherit; font: inherit; text-decoration: underline; }
 .perm-warning { color: #b3261e; font-weight: 600; padding: 6px 0; }
+
+
+.usage-line { font-size: 12px; opacity: .65; margin-top: 6px; }
+.msg-streaming .stream-card { white-space: pre-wrap; }

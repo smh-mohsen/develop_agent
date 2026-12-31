@@ -97,7 +97,7 @@ def test_cli_one_shot_model_error_prints_error_and_returns_nonzero(tmp_path, mon
     monkeypatch.setattr(cli, "build_system_prompt", lambda: "SYSTEM")
     monkeypatch.setattr(cli, "project_snapshot", lambda max_files=40: "# Project files\n")
 
-    def boom(messages, ask_user):
+    def boom(messages, ask_user, **kwargs):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(cli, "run_agent", boom)

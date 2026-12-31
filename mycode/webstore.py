@@ -14,6 +14,8 @@ import tempfile
 
 SETTINGS_FILE = "settings.json"
 CHATS_FILE = "chats.json"
+SESSIONS_FILE = "cli-sessions.json"
+PRICE_KEYS = ("price_input_per_1m", "price_output_per_1m")
 
 
 def default_state_dir():
@@ -80,6 +82,11 @@ def load_settings(state_dir):
             # Keep an explicit empty api_key so a cleared key stays cleared
             # across restarts instead of silently falling back to the env.
             out[key] = data[key].strip()
+    for key in PRICE_KEYS:
+        value = data.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) \
+                and value >= 0:
+            out[key] = float(value)
     return out
 
 
@@ -92,6 +99,11 @@ def save_settings(state_dir, settings):
         value = value.strip()
         if key == "api_key" or value:
             clean[key] = value
+    for key in PRICE_KEYS:
+        value = settings.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) \
+                and value >= 0:
+            clean[key] = float(value)
     _write_json(settings_path(state_dir), clean)
     return clean
 
@@ -103,3 +115,42 @@ def load_chats(state_dir, cwd):
 
 def save_chats(state_dir, cwd, data):
     _write_json(chats_path(state_dir, cwd), data)
+
+
+def apply_saved_settings(state_dir=None):
+    """Apply the shared settings store to the llm module.
+
+    Used by both the Web UI and the CLI, so a key/model/base_url entered
+    in one works in the other. Saved values win over the environment;
+    an explicitly cleared api_key stays cleared.
+    """
+    from . import llm
+    saved = load_settings(state_dir or default_state_dir())
+    kwargs = {}
+    if "api_key" in saved:
+        kwargs["api_key"] = saved["api_key"] or None
+    if saved.get("base_url"):
+        kwargs["base_url"] = saved["base_url"]
+    if saved.get("model"):
+        kwargs["model"] = saved["model"]
+    if kwargs:
+        llm.configure(**kwargs)
+    return saved
+
+
+def sessions_path(state_dir, cwd):
+    return os.path.join(state_dir, "projects", project_key(cwd),
+                        SESSIONS_FILE)
+
+
+def load_sessions(state_dir, cwd):
+    """CLI sessions for a project: list of session dicts, newest first."""
+    data = _read_json(sessions_path(state_dir, cwd))
+    sessions = (data or {}).get("sessions")
+    if not isinstance(sessions, list):
+        return []
+    return [s for s in sessions if isinstance(s, dict) and s.get("id")]
+
+
+def save_sessions(state_dir, cwd, sessions):
+    _write_json(sessions_path(state_dir, cwd), {"sessions": sessions})

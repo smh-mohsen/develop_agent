@@ -10,6 +10,7 @@
 # context-overflow -> compact -> retry once.
 import inspect
 import json
+from types import SimpleNamespace
 
 from .context.budget import calibrate, count_messages
 from .context.compact import maybe_compact
@@ -57,18 +58,116 @@ def _is_overflow(exc):
     return any(m in text for m in OVERFLOW_MARKERS)
 
 
+def _usage_dict(usage):
+    if usage is None:
+        return None
+    def get(name):
+        v = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
+        return int(v) if isinstance(v, (int, float)) else None
+    prompt, completion = get("prompt_tokens"), get("completion_tokens")
+    total = get("total_tokens")
+    if total is None and prompt is not None and completion is not None:
+        total = prompt + completion
+    if prompt is None and completion is None and total is None:
+        return None
+    return {"prompt_tokens": prompt or 0,
+            "completion_tokens": completion or 0,
+            "total_tokens": total or 0}
+
+
+def _normalize(resp):
+    choice = resp.choices[0]
+    msg = choice.message
+    calls = [SimpleNamespace(
+        id=c.id, type="function",
+        function=SimpleNamespace(name=c.function.name,
+                                 arguments=c.function.arguments or ""))
+        for c in (msg.tool_calls or [])]
+    return {"content": msg.content, "tool_calls": calls,
+            "finish_reason": getattr(choice, "finish_reason", None) or "stop",
+            "usage": _usage_dict(getattr(resp, "usage", None))}
+
+
 def _call_model(messages, specs):
-    return client.chat.completions.create(
-        model=MODEL, messages=messages, tools=specs)
+    return _normalize(client.chat.completions.create(
+        model=MODEL, messages=messages, tools=specs))
+
+
+def _call_model_streaming(messages, specs, emit, on_text):
+    """Stream tokens; assemble content + tool-call deltas.
+
+    Raises before any delta if the provider rejects streaming, so the
+    caller can fall back to a plain call. Once deltas flow, errors
+    propagate (retrying would duplicate output).
+    """
+    try:
+        stream = client.chat.completions.create(
+            model=MODEL, messages=messages, tools=specs, stream=True,
+            stream_options={"include_usage": True})
+    except Exception:
+        raise _StreamingRejected()
+    content_parts, calls, finish, usage = [], {}, None, None
+    saw_delta = False
+    try:
+        for chunk in stream:
+            if getattr(chunk, "usage", None) is not None:
+                usage = _usage_dict(chunk.usage)
+            if not getattr(chunk, "choices", None):
+                continue
+            choice = chunk.choices[0]
+            if getattr(choice, "finish_reason", None):
+                finish = choice.finish_reason
+            delta = getattr(choice, "delta", None)
+            if delta is None:
+                continue
+            text = getattr(delta, "content", None)
+            if text:
+                saw_delta = True
+                content_parts.append(text)
+                emit("text_delta", text=text)
+                if on_text is not None:
+                    on_text(text)
+            for tc in getattr(delta, "tool_calls", None) or []:
+                saw_delta = True
+                entry = calls.setdefault(
+                    tc.index if getattr(tc, "index", None) is not None else len(calls),
+                    {"id": None, "name": "", "arguments": ""})
+                if getattr(tc, "id", None):
+                    entry["id"] = tc.id
+                fn = getattr(tc, "function", None)
+                if fn is not None:
+                    if getattr(fn, "name", None):
+                        entry["name"] += fn.name
+                    if getattr(fn, "arguments", None):
+                        entry["arguments"] += fn.arguments
+    except Exception:
+        if saw_delta:
+            raise
+        raise _StreamingRejected()
+    tool_calls = [SimpleNamespace(
+        id=e["id"] or f"call_{i}", type="function",
+        function=SimpleNamespace(name=e["name"], arguments=e["arguments"]))
+        for i, e in sorted(calls.items())]
+    return {"content": "".join(content_parts) or None,
+            "tool_calls": tool_calls,
+            "finish_reason": finish or "stop", "usage": usage}
+
+
+class _StreamingRejected(Exception):
+    pass
 
 
 def run_agent(messages, ask_user, on_event=None, mode="build",
-              stop_event=None):
+              stop_event=None, on_text=None, stream=False, usage_out=None):
     """Run the tool loop until the model answers.
 
     `on_event(kind, data)` is an optional observer used by the Web UI.
     `mode` plan/review removes mutating tools from the model's list.
     `stop_event` (threading.Event) interrupts between steps/tools.
+    With `stream=True` (or `on_text`), model tokens stream via
+    on_text / "text_delta" events; a provider that rejects streaming
+    falls back to a plain call. `usage_out`, if given, accumulates
+    prompt/completion/total tokens for the turn.
     """
     def emit(kind, **data):
         if on_event is not None:
@@ -90,8 +189,18 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
                  after=count_messages(compacted))
         messages[:] = compacted
         estimated = count_messages(messages)
+        if step > 0:
+            emit("step", step=step + 1)
+        def call_model():
+            if stream or on_text is not None:
+                try:
+                    return _call_model_streaming(messages, specs, emit,
+                                                 on_text)
+                except _StreamingRejected:
+                    return _call_model(messages, specs)
+            return _call_model(messages, specs)
         try:
-            resp = _call_model(messages, specs)
+            resp = call_model()
         except Exception as e:
             if _is_overflow(e) and not overflow_retried:
                 overflow_retried = True
@@ -99,26 +208,40 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
                 messages[:] = compacted
                 emit("compacted", before=estimated,
                      after=count_messages(messages))
-                resp = _call_model(messages, specs)  # retry exactly once
+                resp = call_model()  # retry exactly once
             else:
                 raise
-        usage = getattr(resp, "usage", None)
+        usage = resp["usage"]
         if usage is not None:
-            calibrate(estimated, getattr(usage, "prompt_tokens", None))
-        choice = resp.choices[0]
-        msg = choice.message
-        finish = getattr(choice, "finish_reason", None) or "stop"
-        messages.append(msg.model_dump(exclude_none=True))
-        if not msg.tool_calls:  # no tools -> it's done (or it failed)
+            calibrate(estimated, usage["prompt_tokens"] or None)
+            if usage_out is not None:
+                for k, v in usage.items():
+                    usage_out[k] = usage_out.get(k, 0) + v
+            emit("usage", **usage)
+        finish = resp["finish_reason"]
+        content = resp["content"]
+        entry = {"role": "assistant"}
+        if content is not None:
+            entry["content"] = content
+        if resp["tool_calls"]:
+            entry["tool_calls"] = [
+                {"id": c.id, "type": "function",
+                 "function": {"name": c.function.name,
+                              "arguments": c.function.arguments}}
+                for c in resp["tool_calls"]]
+        if content is None and not resp["tool_calls"]:
+            entry["content"] = ""
+        messages.append(entry)
+        if not resp["tool_calls"]:  # no tools -> it's done (or it failed)
             if finish == "length":
                 return ("[error: model response was truncated "
-                        "(finish_reason=length)]\n" + (msg.content or ""))
+                        "(finish_reason=length)]\n" + (content or ""))
             if finish == "content_filter":
                 return "[error: model response was blocked by content filter]"
-            if not (msg.content or "").strip():
+            if not (content or "").strip():
                 return "[error: model returned an empty response]"
-            return msg.content
-        calls = list(msg.tool_calls)
+            return content
+        calls = list(resp["tool_calls"])
         for i, call in enumerate(calls):  # honor EVERY call w/ a result
             try:
                 if stopped():

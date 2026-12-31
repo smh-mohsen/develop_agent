@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__, llm, webstore
 from .agent import ALLOWLIST, AgentStopped, clear_allowlist, run_agent
+from .usage import add_usage, empty_usage, estimate_cost
 from .context.budget import COMPACT_AT, CONTEXT_WINDOW, context_breakdown
 from .context.compact import compact
 from .context.prefetch import project_snapshot
@@ -756,6 +757,7 @@ class AgentSession:
     def _run_turn(self):
         answer = None
         error = None
+        turn_usage = empty_usage()
         try:
             kwargs = {"on_event": self._on_agent_event}
             params = inspect.signature(run_agent).parameters
@@ -763,6 +765,10 @@ class AgentSession:
                 kwargs["mode"] = self.mode
             if "stop_event" in params:
                 kwargs["stop_event"] = self.stop_event
+            if "stream" in params:
+                kwargs["stream"] = True
+            if "usage_out" in params:
+                kwargs["usage_out"] = turn_usage
             answer = run_agent(self.messages, self.ask_user, **kwargs)
         except AgentStopped:
             answer = "[stopped: قطع شد]"
@@ -782,10 +788,19 @@ class AgentSession:
                 item = {"id": self._new_id_locked(), "kind": "assistant",
                         "content": text,
                         "tone": "warn" if stopped else "normal"}
+                if turn_usage.get("total_tokens"):
+                    item["usage"] = dict(turn_usage)
+                    cost = estimate_cost(
+                        turn_usage,
+                        webstore.load_settings(self.state_dir) if self.state_dir else {})
+                    if cost is not None:
+                        item["usage"]["cost"] = cost
             self.timeline.append(item)
             chat = self.chats.get(self.active_chat_id)
             if chat is not None:
                 chat["updated_at"] = time.time()
+                totals = chat.setdefault("usage", empty_usage())
+                add_usage(totals, turn_usage)
             self._emit_locked({"type": "item", "item": copy.deepcopy(item)})
             self.busy = False
             self._current_tool_item = None
@@ -793,13 +808,27 @@ class AgentSession:
             ctx = self._emit_context_locked()
             event_type = "turn_error" if error is not None else "turn_done"
             payload = {"type": event_type, "context": ctx,
-                       "allowlist": sorted(ALLOWLIST)}
+                       "allowlist": sorted(ALLOWLIST),
+                       "usage": dict(turn_usage),
+                       "session_usage": dict(
+                           (self.chats.get(self.active_chat_id) or {})
+                           .get("usage") or empty_usage())}
             if error is not None:
                 payload["message"] = error
             self._emit_locked(payload)
 
     def _on_agent_event(self, kind, data):
         with self.lock:
+            if kind == "text_delta":
+                self._emit_locked({"type": "text_delta",
+                                   "text": data.get("text", "")})
+                return
+            if kind == "step":
+                self._emit_locked({"type": "step",
+                                   "step": data.get("step", 1)})
+                return
+            if kind == "usage":
+                return  # aggregated into the turn item/payload
             if kind == "tool_call":
                 call_id = data.get("call_id")
                 decision = data.get("decision") or ""
