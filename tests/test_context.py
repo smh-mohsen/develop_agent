@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mycode.context import budget, compact as compact_mod, memory, prefetch, system
+from devagent.context import budget, compact as compact_mod, memory, prefetch, system
 
 
 # --------------------------------------------------------------------------
@@ -86,7 +86,7 @@ def test_system_prompt_order_static_env_git_project(tmp_path, monkeypatch):
     assert f"- cwd: {tmp_path}" in prompt
     assert f"- platform: {system.platform.system()} ({system.platform.machine()})" in prompt
     assert f"- date: {system.datetime.date.today().isoformat()}" in prompt
-    assert "- model: mycode using gpt-4o-mini" in prompt
+    assert "- model: devagent using gpt-4o-mini" in prompt
     assert "# Git status\nbranch: main\n M a.py" in prompt
     assert prompt.endswith("# Project instructions (AGENTS.md)\nRULE")
     assert prompt.index("# Environment") < prompt.index("# Git status") < prompt.index("# Project instructions")

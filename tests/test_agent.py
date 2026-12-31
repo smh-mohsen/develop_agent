@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from mycode import agent
-from mycode.tools.specs import TOOL_SPECS
+from devagent import agent
+from devagent.tools.specs import TOOL_SPECS
 
 
 class FakeFunction:

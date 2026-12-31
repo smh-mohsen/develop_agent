@@ -1,4 +1,4 @@
-"""Local Web UI for mycode.
+"""Local Web UI for devagent.
 
 A deliberately dependency-free server: Python's stdlib HTTP server serves the
 single-page app and bridges the synchronous agent loop to the browser with
@@ -750,7 +750,7 @@ class AgentSession:
                                "user_item_id": item["id"],
                                "title": chat["title"]})
             self._persist_locked()
-        worker = threading.Thread(target=self._run_turn, name="mycode-turn",
+        worker = threading.Thread(target=self._run_turn, name="devagent-turn",
                                   daemon=True)
         worker.start()
 
@@ -1122,7 +1122,7 @@ class WebHandler(BaseHTTPRequestHandler):
         if set_token_cookie and getattr(self.server, "token", None):
             self.send_header(
                 "Set-Cookie",
-                f"mycode_token={self.server.token}; Path=/; HttpOnly; "
+                f"devagent_token={self.server.token}; Path=/; HttpOnly; "
                 "SameSite=Strict")
         self.end_headers()
         try:
@@ -1171,15 +1171,15 @@ class WebHandler(BaseHTTPRequestHandler):
         token = getattr(self.server, "token", None)
         if not token:
             return True
-        supplied = self.headers.get("X-Mycode-Token") or ""
+        supplied = self.headers.get("X-Devagent-Token") or ""
         if not supplied:
             qs = parse_qs(urlparse(self.path).query)
             supplied = (qs.get("token") or [""])[0]
         if not supplied:
             for part in (self.headers.get("Cookie") or "").split(";"):
                 part = part.strip()
-                if part.startswith("mycode_token="):
-                    supplied = part[len("mycode_token="):]
+                if part.startswith("devagent_token="):
+                    supplied = part[len("devagent_token="):]
         return bool(supplied) and hmac.compare_digest(supplied, token)
 
     def _auth_ok(self):
@@ -1536,7 +1536,7 @@ def run_web(cwd, host="127.0.0.1", port=8765, prefetch=True,
                                     state_dir=state_dir)
     actual_port = server.server_address[1]
     url = _browser_url(host, actual_port) + f"?token={server.token}"
-    print(f"mycode web UI {__version__}")
+    print(f"devagent web UI {__version__}")
     print(f"  local:     {url}")
     print(f"  project:   {os.getcwd()}")
     print(f"  model:     {llm.MODEL} via {llm.BASE_URL}")
@@ -1559,7 +1559,7 @@ def run_web(cwd, host="127.0.0.1", port=8765, prefetch=True,
     try:
         server.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:
-        print("\nmycode: web UI stopped.")
+        print("\ndevagent: web UI stopped.")
     finally:
         session.close()
         server.server_close()

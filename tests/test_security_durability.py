@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from mycode import agent, webui
-from mycode.context import budget, compact as compact_mod
-from mycode.tools.permissions import Decision, always_key, classify
-from mycode.tools.search import glob_files, grep_search
+from devagent import agent, webui
+from devagent.context import budget, compact as compact_mod
+from devagent.tools.permissions import Decision, always_key, classify
+from devagent.tools.search import glob_files, grep_search
 
 
 class FakeFunction:
@@ -278,10 +278,10 @@ def test_web_token_and_host_required(tmp_path, monkeypatch):
             conn.close()
             return resp.status
         assert req("/api/state") == 401
-        assert req("/api/state", {"X-Mycode-Token": "wrong"}) == 401
-        assert req("/api/state", {"X-Mycode-Token": "test-token"}) == 200
+        assert req("/api/state", {"X-Devagent-Token": "wrong"}) == 401
+        assert req("/api/state", {"X-Devagent-Token": "test-token"}) == 200
         assert req("/?token=test-token") == 200
-        assert req("/api/state", {"X-Mycode-Token": "test-token",
+        assert req("/api/state", {"X-Devagent-Token": "test-token",
                                   "Host": "evil.example"}) == 403
     finally:
         server.shutdown()

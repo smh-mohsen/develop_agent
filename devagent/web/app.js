@@ -1,4 +1,4 @@
-/* mycode local Web UI — no dependencies, no build step. */
+/* devagent local Web UI — no dependencies, no build step. */
 (() => {
   "use strict";
 
@@ -104,7 +104,7 @@
     cwdSaving: false,
     noKeyToastShown: false,
     version: "",
-    project: { name: "mycode", cwd: "", branch: "", memory_loaded: false, prefetch: true, prefetch_files: 40 },
+    project: { name: "devagent", cwd: "", branch: "", memory_loaded: false, prefetch: true, prefetch_files: 40 },
     mode: "build",
     model: { name: "", base_url: "" },
     settings: { base_url: "", model: "", has_api_key: false, api_key_hint: "" },
@@ -205,7 +205,7 @@
 
   function initTheme() {
     let saved = null;
-    try { saved = localStorage.getItem("mycode-theme"); } catch (_) { /* ignore */ }
+    try { saved = localStorage.getItem("devagent-theme"); } catch (_) { /* ignore */ }
     const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
     document.documentElement.dataset.theme = saved || (prefersDark ? "dark" : "light");
   }
@@ -213,7 +213,7 @@
   function toggleTheme() {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
-    try { localStorage.setItem("mycode-theme", next); } catch (_) { /* ignore */ }
+    try { localStorage.setItem("devagent-theme", next); } catch (_) { /* ignore */ }
   }
 
   // ------------------------------------------------------------------
@@ -357,10 +357,10 @@
     const p = state.project || {};
     const m = state.model || {};
     if (state.version) els.versionText.textContent = faDigits(state.version);
-    els.topProjectName.textContent = p.name || "mycode";
+    els.topProjectName.textContent = p.name || "devagent";
     els.topModelName.textContent = m.name || "—";
 
-    if (els.footerProjectName) els.footerProjectName.textContent = p.name || "mycode";
+    if (els.footerProjectName) els.footerProjectName.textContent = p.name || "devagent";
     if (els.footerBranch) {
       const branch = p.branch || "";
       els.footerBranch.hidden = !branch;
@@ -1570,10 +1570,10 @@
       <div class="hero-copy">
         <span class="hero-kicker">کارگاه کدنویسی محلی</span>
         <h1>بساز، بخوان، <em>بیازمای.</em></h1>
-        <p>mycode با ابزارهای واقعی در پروژهٔ شما کار می‌کند: فایل را می‌خواند، با اجازهٔ شما ویرایش می‌کند و خروجی تست را می‌بیند. زمینه را هم خودش مدیریت می‌کند تا گفتگوهای طولانی جا شوند.</p>
+        <p>devagent با ابزارهای واقعی در پروژهٔ شما کار می‌کند: فایل را می‌خواند، با اجازهٔ شما ویرایش می‌کند و خروجی تست را می‌بیند. زمینه را هم خودش مدیریت می‌کند تا گفتگوهای طولانی جا شوند.</p>
       </div>
       <div class="hero-terminal" aria-hidden="true">
-        <div class="term-bar"><span></span><span></span><span></span><b>mycode — project</b></div>
+        <div class="term-bar"><span></span><span></span><span></span><b>devagent — project</b></div>
         <div class="term-body">
           <div><span class="t-prompt">›</span> باگ parse_duration را پیدا و رفع کن</div>
           <div class="t-dim">grep_search  def parse_duration</div>
@@ -1663,7 +1663,7 @@
 
     const body = div("assistant-body");
     const head = div("assistant-head");
-    head.appendChild(span("assistant-name", "mycode"));
+    head.appendChild(span("assistant-name", "devagent"));
     if (tone === "warn") head.appendChild(span("assistant-tone", "متوقف شد"));
     if (tone === "error") head.appendChild(span("assistant-tone", "خطا"));
 

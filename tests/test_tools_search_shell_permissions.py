@@ -4,10 +4,10 @@ import time
 
 import pytest
 
-from mycode.tools import shell
-from mycode.tools.permissions import Decision, classify
-from mycode.tools.search import glob_files, grep_search
-from mycode.tools.shell import run_bash
+from devagent.tools import shell
+from devagent.tools.permissions import Decision, classify
+from devagent.tools.search import glob_files, grep_search
+from devagent.tools.shell import run_bash
 
 
 def _age(path, when):

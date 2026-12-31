@@ -1,9 +1,9 @@
 import os
 
-from mycode.tools import fs
-from mycode.tools.edit import edit_file
-from mycode.tools.fs import READ_STATE, read_file, write_file
-from mycode.tools.specs import TOOL_SPECS
+from devagent.tools import fs
+from devagent.tools.edit import edit_file
+from devagent.tools.fs import READ_STATE, read_file, write_file
+from devagent.tools.specs import TOOL_SPECS
 
 
 def test_specs_are_six_strict_tool_contracts():

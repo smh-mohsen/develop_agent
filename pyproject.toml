@@ -3,21 +3,21 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "mycode"
+name = "devagent"
 version = "0.4.0"
-description = "mycode — a coding agent assembled from AI Engineering Weeks 5 & 6"
+description = "devagent — a coding agent assembled from AI Engineering Weeks 5 & 6"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["openai>=1.40"]
 
 [project.scripts]
-mycode = "mycode.cli:main"
+devagent = "devagent.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["mycode*"]
+include = ["devagent*"]
 
 [tool.setuptools.package-data]
-mycode = ["web/*", "web/fonts/*"]
+devagent = ["web/*", "web/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

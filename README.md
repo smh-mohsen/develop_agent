@@ -1,6 +1,6 @@
-# mycode — ایجنت برنامه‌نویس (هفتهٔ ۵ + ۶)
+# devagent — ایجنت برنامه‌نویس (هفتهٔ ۵ + ۶)
 
-`mycode` همان ایجنت دورهٔ **AI Engineering** است: در هفتهٔ ۵ شش ابزار، حلقهٔ
+`devagent` همان ایجنت دورهٔ **AI Engineering** است: در هفتهٔ ۵ شش ابزار، حلقهٔ
 ایجنت و دروازهٔ مجوزها را می‌گیرد و در هفتهٔ ۶ یاد می‌گیرد سیستم‌پرامپت خود را
 اسمبل کند، قوانین پروژه را از `AGENTS.md` بخواند، بودجهٔ توکن را نشان بدهد و
 در گفتگوهای طولانی خودش را فشرده (compact) کند.
@@ -71,8 +71,8 @@ OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شو�
 ├── pyproject.toml               # نصب اختیاری: pip install -e .
 ├── requirements.txt
 ├── requirements-dev.txt
-├── mycode/
-│   ├── __main__.py              # python -m mycode
+├── devagent/
+│   ├── __main__.py              # python -m devagent
 │   ├── cli.py                   # REPL، دستورها و فلگ‌های CLI از جمله --web
 │   ├── agent.py                 # run_agent + dispatch + ALLOWLIST + قلاب on_event
 │   ├── llm.py                   # کلاینت OpenAI-compatible و مدل مشترک
@@ -101,7 +101,7 @@ OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شو�
 
 ## راه‌اندازی (اتصال به سرویس مدل)
 
-به Python 3.10 یا بالاتر نیاز دارید. `mycode` با هر سرویس‌دهندهٔ سازگار با
+به Python 3.10 یا بالاتر نیاز دارید. `devagent` با هر سرویس‌دهندهٔ سازگار با
 OpenAI کار می‌کند؛ کافی است آدرس پایه، کلید API و نام مدلی که از tool calling
 پشتیبانی می‌کند را بدهید. ساده‌ترین راه برای Web UI واردکردن این سه مقدار از
 پنجرهٔ تنظیمات داخل برنامه است؛ برای REPL و `-p` از متغیرهای محیطی استفاده
@@ -111,10 +111,10 @@ OpenAI کار می‌کند؛ کافی است آدرس پایه، کلید API �
 
 ```powershell
 python -m pip install -r requirements.txt
-$env:MYCODE_API_KEY = "sk-..."
+$env:DEVAGENT_API_KEY = "sk-..."
 # اختیاری برای سرویس دیگری که سازگار با OpenAI است:
-# $env:MYCODE_BASE_URL = "https://openrouter.ai/api/v1"
-# $env:MYCODE_MODEL = "مدل-شما"
+# $env:DEVAGENT_BASE_URL = "https://openrouter.ai/api/v1"
+# $env:DEVAGENT_MODEL = "مدل-شما"
 python main.py
 ```
 
@@ -122,11 +122,11 @@ python main.py
 
 ```bash
 python -m pip install -r requirements.txt
-export MYCODE_API_KEY=sk-...
+export DEVAGENT_API_KEY=sk-...
 python main.py
 ```
 
-`mycode` از SDK رسمی OpenAI استفاده می‌کند و فقط `base_url` را به سرویس دلخواه
+`devagent` از SDK رسمی OpenAI استفاده می‌کند و فقط `base_url` را به سرویس دلخواه
 شما تغییر می‌دهد. خط اول REPL مدل و آدرس مقصد را نشان می‌دهد:
 
 ```text
@@ -135,22 +135,22 @@ model: gpt-4o-mini via https://api.openai.com/v1
 
 | متغیر محیطی | پیش‌فرض | توضیح |
 |---|---|---|
-| `MYCODE_API_KEY` | — | کلید API سرویس شما (الزامی؛ `OPENAI_API_KEY` هم به‌عنوان جایگزین خوانده می‌شود) |
-| `MYCODE_MODEL` | `gpt-4o-mini` | شناسهٔ مدل؛ مثلاً `gpt-4o`، `gpt-4.1-mini` یا هر مدلی که سرویس شما ارائه می‌دهد |
-| `MYCODE_BASE_URL` | `https://api.openai.com/v1` | آدرس پایهٔ سازگار با OpenAI (مثلاً `https://openrouter.ai/api/v1` یا `https://api.deepseek.com/v1`؛ `OPENAI_BASE_URL` هم جایگزین است) |
+| `DEVAGENT_API_KEY` | — | کلید API سرویس شما (الزامی؛ `OPENAI_API_KEY` هم به‌عنوان جایگزین خوانده می‌شود) |
+| `DEVAGENT_MODEL` | `gpt-4o-mini` | شناسهٔ مدل؛ مثلاً `gpt-4o`، `gpt-4.1-mini` یا هر مدلی که سرویس شما ارائه می‌دهد |
+| `DEVAGENT_BASE_URL` | `https://api.openai.com/v1` | آدرس پایهٔ سازگار با OpenAI (مثلاً `https://openrouter.ai/api/v1` یا `https://api.deepseek.com/v1`؛ `OPENAI_BASE_URL` هم جایگزین است) |
 
 نکته‌ها:
 - مدل انتخابی باید از tool calling پشتیبانی کند. اگر مدلی ابزارها را نشناخت
   یا خطای مربوط به `tools` داد، مدل دیگری از همان سرویس انتخاب کنید.
-- تغییر مدل بدون دست‌زدن به کد: `$env:MYCODE_MODEL = "gpt-4o"` پیش از اجرا.
-- تغییر آدرس پایه: `$env:MYCODE_BASE_URL = "https://openrouter.ai/api/v1"`.
-- اگر `MYCODE_API_KEY` خالی باشد، `OPENAI_API_KEY` و اگر `MYCODE_BASE_URL`
+- تغییر مدل بدون دست‌زدن به کد: `$env:DEVAGENT_MODEL = "gpt-4o"` پیش از اجرا.
+- تغییر آدرس پایه: `$env:DEVAGENT_BASE_URL = "https://openrouter.ai/api/v1"`.
+- اگر `DEVAGENT_API_KEY` خالی باشد، `OPENAI_API_KEY` و اگر `DEVAGENT_BASE_URL`
   خالی باشد، `OPENAI_BASE_URL` خوانده می‌شود.
 
 ### تست سریع اتصال
 
 ```powershell
-$env:MYCODE_API_KEY = "sk-..."
+$env:DEVAGENT_API_KEY = "sk-..."
 python main.py --cwd examples\buggy_repo --no-prefetch -p "فقط در یک جمله بگو اتصال برقرار است."
 ```
 
@@ -168,7 +168,7 @@ python main.py --cwd examples\buggy_repo
 
 # یا بعد از نصب اختیاری
 python -m pip install -e .
-mycode --cwd examples\buggy_repo
+devagent --cwd examples\buggy_repo
 ```
 
 گزینه‌ها:
@@ -230,10 +230,10 @@ python main.py --web --port 8766
   می‌دهد؛ با دکمهٔ «گفتگوی جدید» یا `/new` گفتگوی تازه بسازید، بین گفتگوها جابه‌جا
   شوید و گفتگوهای لازم نیست را حذف کنید. عنوان، تاریخچه و مجوزهای «همیشه» هر
   گفتگو جدا نگه داشته می‌شود و گفتگوها بین ری‌استارت‌های سرور در پوشهٔ محلی
-  `~/.mycode/projects/<project>/chats.json` ذخیره می‌شوند.
+  `~/.devagent/projects/<project>/chats.json` ذخیره می‌شوند.
 - **تنظیمات داخل برنامه:** دکمهٔ تنظیمات در نوار بالا (یا `/settings`) پنجره‌ای
   برای تغییر `base_url`، نام مدل و کلید API باز می‌کند. تغییرات بلافاصله روی
-  کلاینت مشترک ایجنت اعمال و در `~/.mycode/settings.json` ذخیره می‌شود؛ کلید
+  کلاینت مشترک ایجنت اعمال و در `~/.devagent/settings.json` ذخیره می‌شود؛ کلید
   ذخیره‌شده هرگز در پاسخ‌های HTTP/SSE برگردانده نمی‌شود (فقط نشانهٔ چهار کاراکتر
   آخر) و با تیک «حذف کلید» می‌توانید آن را پاک کنید. با این حال برای شروع
   `--web` دیگر به کلید از پیش تنظیم‌شده نیاز نیست.
@@ -263,20 +263,20 @@ python main.py --web --port 8766
   فعلی)، `/settings`، `/help` و `/exit` (فقط راهنمایی برای بستن؛ خروج واقعی با
   `Ctrl+C` در ترمینال).
 - **ظاهر:** فارسی راست‌به‌چپ با فونت‌های همراه `Vazirmatn` و `JetBrains Mono`،
-  پوستهٔ روشن/تیره (ذخیره در `localStorage` با کلید `mycode-theme`)، حالت موبایل
+  پوستهٔ روشن/تیره (ذخیره در `localStorage` با کلید `devagent-theme`)، حالت موبایل
   با کشوی کناری، و احترام به `prefers-reduced-motion`.
 - **بدون وابستگی جدید:** سرور با `ThreadingHTTPServer` و SSE از کتابخانهٔ
   استاندارد پایتون است؛ فرانت‌اند یک HTML/CSS/JS ساده بدون build step است.
 
 نکته‌های عملیاتی:
 - `--web` حتی بدون کلید API هم بالا می‌آید تا کلید را از پنجرهٔ تنظیمات داخل
-  برنامه وارد کنید؛ REPL و `-p` مثل قبل به `MYCODE_API_KEY` (یا
+  برنامه وارد کنید؛ REPL و `-p` مثل قبل به `DEVAGENT_API_KEY` (یا
   `OPENAI_API_KEY`) نیاز دارند. ترکیب `--web` با `-p/--prompt` مجاز نیست.
-- ترتیب اولویت تنظیمات: مقادیر ذخیره‌شده در `~/.mycode/settings.json` (از پنجرهٔ
+- ترتیب اولویت تنظیمات: مقادیر ذخیره‌شده در `~/.devagent/settings.json` (از پنجرهٔ
   تنظیمات) روی متغیرهای محیطی آن پروسه اولویت دارند؛ اگر فایل تنظیمات وجود
-  نداشته باشد، `MYCODE_API_KEY`/`OPENAI_API_KEY`، `MYCODE_BASE_URL`/
-  `OPENAI_BASE_URL` و `MYCODE_MODEL` مثل قبل استفاده می‌شوند. برای مکان دیگر
-  می‌توانید `MYCODE_STATE_DIR` را تنظیم کنید.
+  نداشته باشد، `DEVAGENT_API_KEY`/`OPENAI_API_KEY`، `DEVAGENT_BASE_URL`/
+  `OPENAI_BASE_URL` و `DEVAGENT_MODEL` مثل قبل استفاده می‌شوند. برای مکان دیگر
+  می‌توانید `DEVAGENT_STATE_DIR` را تنظیم کنید.
 - اگر پورت اشغال باشد خطا چاپ می‌شود و کد خروج `2` برمی‌گردد؛ روی ویندوز
   `SO_REUSEADDR` عمداً خاموش است تا دو سرور هم‌زمان روی یک پورت سوار نشوند.
 - تنظیمات `--no-prefetch` و `--prefetch-files` روی Web UI هم اعمال می‌شوند.
@@ -298,7 +298,7 @@ python main.py --web --port 8766
 
 ```powershell
 python examples\buggy_repo\verify.py   # الان fail می‌شود
-$env:MYCODE_API_KEY = "sk-..."
+$env:DEVAGENT_API_KEY = "sk-..."
 python main.py --cwd examples\buggy_repo
 ```
 
@@ -381,8 +381,8 @@ Web UI: وضعیت snapshot، پیش‌بارگذاری نوبت اول، انت
   شل و مفسرها هرگز «همیشه» نمی‌گیرند. «همیشه» نوشتن/ویرایش محدود به داخل
   پروژه است و در رابط وب دیده و لغو می‌شود.
 - کلید API را در `.env` یا فایل‌های پروژه قرار ندهید؛ از متغیر محیطی یا پنجرهٔ
-  تنظیمات Web UI استفاده کنید. تنظیمات ذخیره‌شده در `~/.mycode/settings.json`
-  (شامل کلید API) و تاریخچهٔ گفتگوها در `~/.mycode/projects/` به‌صورت متن
+  تنظیمات Web UI استفاده کنید. تنظیمات ذخیره‌شده در `~/.devagent/settings.json`
+  (شامل کلید API) و تاریخچهٔ گفتگوها در `~/.devagent/projects/` به‌صورت متن
   ساده روی همین دستگاه نگه داشته می‌شوند (روی POSIX دسترسی فایل تنظیمات به
   `0600` محدود می‌شود) و در پاسخ‌های HTTP/SSE فقط نشانهٔ کلید برگردانده می‌شود؛
   با این حال هر کسی که به حساب کاربری شما دسترسی دارد می‌تواند فایل را بخواند.
@@ -390,7 +390,7 @@ Web UI: وضعیت snapshot، پیش‌بارگذاری نوبت اول، انت
   تصادفیِ هنگام بالا آمدن محافظت می‌شود (آدرس چاپ‌شده در ترمینال همان توکن را
   دارد)؛ هدر `Host` هم فقط loopback قبول می‌کند. پورت را روی شبکه باز نکنید
   (`--host 0.0.0.0` فقط با آگاهی از خطر). مسیر فایل‌های استاتیک محدود به
-  پوشهٔ `mycode/web` است. پیش از تأیید مجوز، دیف/دستور را بخوانید.
+  پوشهٔ `devagent/web` است. پیش از تأیید مجوز، دیف/دستور را بخوانید.
 
 ## موارد اختیاری که در PDFها آمده و اینجا پیاده نشده‌اند
 

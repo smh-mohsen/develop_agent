@@ -1,8 +1,8 @@
 import pytest
 
-import mycode
-import mycode.cli as cli
-import mycode.llm as llm
+import devagent
+import devagent.cli as cli
+import devagent.llm as llm
 
 
 # --------------------------------------------------------------------------
@@ -16,13 +16,13 @@ def test_resolve_config_defaults_to_openai_endpoint():
     assert model == "gpt-4o-mini"
 
 
-def test_resolve_config_prefers_mycode_and_accepts_openai_fallbacks():
+def test_resolve_config_prefers_devagent_and_accepts_openai_fallbacks():
     key, base, model = llm.resolve_config({
-        "MYCODE_API_KEY": "my-key",
+        "DEVAGENT_API_KEY": "my-key",
         "OPENAI_API_KEY": "old-key",
-        "MYCODE_BASE_URL": "https://example.test/v1",
+        "DEVAGENT_BASE_URL": "https://example.test/v1",
         "OPENAI_BASE_URL": "https://other.test/v1",
-        "MYCODE_MODEL": "gpt-4o",
+        "DEVAGENT_MODEL": "gpt-4o",
     })
     assert (key, base, model) == ("my-key", "https://example.test/v1", "gpt-4o")
 
@@ -38,7 +38,7 @@ def test_module_client_points_at_configured_endpoint():
 
 
 def test_configure_updates_runtime_client_and_can_clear_key(monkeypatch):
-    import mycode.agent as agent
+    import devagent.agent as agent
 
     saved = (llm.API_KEY, llm.BASE_URL, llm.MODEL)
     try:
@@ -72,9 +72,9 @@ def test_cli_without_key_explains_provider_setup(tmp_path, monkeypatch, capsys):
     assert code == 2
     err = capsys.readouterr().err
     assert "API key is not set" in err
-    assert "MYCODE_API_KEY" in err
+    assert "DEVAGENT_API_KEY" in err
     assert "OPENAI_API_KEY" in err
-    assert "MYCODE_BASE_URL" in err
+    assert "DEVAGENT_BASE_URL" in err
     assert "--web" in err
 
 
@@ -104,7 +104,7 @@ def test_cli_one_shot_model_error_prints_error_and_returns_nonzero(tmp_path, mon
     code = cli.main(["--cwd", str(tmp_path), "-p", "hi"])
     assert code == 1
     captured = capsys.readouterr()
-    assert "mycode: model call failed: RuntimeError: boom" in captured.err
+    assert "devagent: model call failed: RuntimeError: boom" in captured.err
 
 
 # --------------------------------------------------------------------------
@@ -115,12 +115,12 @@ def test_cli_version_reports_0_4_0(capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main(["--version"])
     assert exc.value.code == 0
-    assert mycode.__version__ == "0.4.0"
-    assert capsys.readouterr().out.strip() == "mycode 0.4.0"
+    assert devagent.__version__ == "0.4.0"
+    assert capsys.readouterr().out.strip() == "devagent 0.4.0"
 
 
 def test_cli_web_starts_without_key_so_it_can_be_set_in_app(tmp_path, monkeypatch):
-    import mycode.webui as webui
+    import devagent.webui as webui
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli.llm, "API_KEY", None)
@@ -147,7 +147,7 @@ def test_cli_web_rejects_prompt_flag(tmp_path, monkeypatch, capsys):
 
 
 def test_cli_web_forwards_options_to_run_web(tmp_path, monkeypatch):
-    import mycode.webui as webui
+    import devagent.webui as webui
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli.llm, "API_KEY", "test-key")
@@ -174,7 +174,7 @@ def test_cli_web_forwards_options_to_run_web(tmp_path, monkeypatch):
 
 
 def test_cli_web_port_error_returns_2(tmp_path, monkeypatch, capsys):
-    import mycode.webui as webui
+    import devagent.webui as webui
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli.llm, "API_KEY", "test-key")
