@@ -233,6 +233,16 @@ svg {
   height: 100dvh;
   width: 100%;
   overflow: hidden;
+  /* Chat background lives on the whole shell, not just .main, so the
+     edge-tab columns (flex siblings of .main) show the same dotted
+     background around the tabs — no solid full-height strip. */
+  background-color: var(--bg);
+  background-image: radial-gradient(circle at 1px 1px, rgba(23, 27, 46, 0.085) 1px, transparent 0);
+  background-size: 22px 22px;
+}
+
+[data-theme="dark"] .app-shell {
+  background-image: radial-gradient(circle at 1px 1px, rgba(238, 243, 232, 0.065) 1px, transparent 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -840,13 +850,9 @@ svg {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background-color: var(--bg);
-  background-image: radial-gradient(circle at 1px 1px, rgba(23, 27, 46, 0.085) 1px, transparent 0);
-  background-size: 22px 22px;
-}
-
-[data-theme="dark"] .main {
-  background-image: radial-gradient(circle at 1px 1px, rgba(238, 243, 232, 0.065) 1px, transparent 0);
+  /* Transparent: the dotted chat background is painted by .app-shell
+     so it continues behind the edge tabs on both sides. */
+  background: transparent;
 }
 
 .topbar {
@@ -3860,6 +3866,11 @@ body:not(.sidebars-ready) .sidebar { transition: none; }
    the panel when it opens; click opens that panel, click the active
    one again collapses. */
 .left-edge-tabs {
+  /* No column of its own: only the tab shapes paint, the shell's
+     chat background shows around them. */
+  background: transparent;
+  border: 0;
+  box-shadow: none;
   position: relative;
   z-index: 21;
   flex: 0 0 auto;

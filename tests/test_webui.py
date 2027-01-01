@@ -1406,6 +1406,15 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     # No full-height scrollbar strip beside the tabs.
     assert "scrollbar-width: none" in css
     assert ".chat::-webkit-scrollbar { display: none; }" in css
+    # No solid column behind the tabs either: the dotted chat
+    # background is painted by the shell (tab columns are flex
+    # siblings of .main), .main and the tab container are transparent.
+    assert '[data-theme="dark"] .app-shell' in css
+    assert '[data-theme="dark"] .main' not in css
+    main_block = css.split(".main {", 1)[1].split("}", 1)[0]
+    assert "background: transparent" in main_block
+    tabs_block = css.split(".left-edge-tabs {", 1)[1].split("}", 1)[0]
+    assert "background: transparent" in tabs_block
     assert ".sidebar-left" in css
     # No explanatory paragraph under the changed-files list; the list
     # fills the sidebar height and scrolls internally.
