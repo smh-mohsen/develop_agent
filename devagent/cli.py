@@ -326,7 +326,7 @@ def main(argv=None):
                 print(f"\x1b[2m(step {data['step']})\x1b[0m", flush=True)
             elif kind == "checkpoint":
                 cp = data.get("checkpoint") or {}
-                print(f"\x1b[2m(checkpoint {cp.get('id', '')} — "
+                print(f"\x1b[2m(changed files {cp.get('id', '')} — "
                       f"/rollback to undo this turn's file changes)\x1b[0m",
                       flush=True)
 

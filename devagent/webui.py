@@ -669,6 +669,17 @@ class AgentSession:
         with self.lock:
             return {"checkpoints": self._checkpoints_locked()}
 
+    def checkpoint_changes(self, selector=None):
+        with self.lock:
+            store = self._checkpoint_store_locked()
+            if store is None:
+                raise ValueError(
+                    "ثبت فایل‌های تغییرکرده در این نشست فعال نیست.")
+            result = store.changes(selector)
+            if result is None:
+                raise ChatNotFound(str(selector))
+            return {"changes": result}
+
     def rollback_checkpoint(self, selector=None):
         with self.lock:
             if self.closed:
@@ -677,7 +688,7 @@ class AgentSession:
                 raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
             store = self._checkpoint_store_locked()
             if store is None:
-                raise ValueError("ذخیرهٔ نقطهٔ بازگشت در این نشست فعال نیست.")
+                raise ValueError("ثبت فایل‌های تغییرکرده در این نشست فعال نیست.")
             report = store.rollback(selector)
             if report is None:
                 raise ChatNotFound(str(selector))
@@ -693,9 +704,9 @@ class AgentSession:
                 parts.append(f"رد شد: {item['path']} — {item['reason']}")
             for item in report["errors"]:
                 parts.append(f"خطا: {item['path']} — {item['error']}")
-            note = ("بازگشت به نقطهٔ " + report["checkpoint_id"] + " انجام شد."
+            note = ("بازگردانی فایل‌های تغییرکردهٔ نوبت " + report["checkpoint_id"] + " انجام شد."
                     + ("\n" + "\n".join(parts) if parts else "")
-                    + "\nتغییرات شل (run_bash) در نقطهٔ بازگشت ثبت نمی‌شوند.")
+                    + "\nتغییرات شل (run_bash) در فایل‌های تغییرکرده ثبت نمی‌شوند.")
             self._add_note_locked(note, tone="warn" if report["errors"]
                                   else "good")
             self._touch_active_locked()
@@ -1118,8 +1129,8 @@ class AgentSession:
                                    "checkpoints": self._checkpoints_locked()})
                 cp = data.get("checkpoint") or {}
                 self._add_note_locked(
-                    f"نقطهٔ بازگشت {cp.get('id', '')} ساخته شد؛ از بخش "
-                    "«نقطه‌های بازگشت» می‌توانید تغییرات فایل این نوبت را "
+                    "فایل‌های این نوبت در بخش «فایل‌های تغییرکرده» "
+                    "ثبت شد؛ از آنجا می‌توانید تغییرات را ببینید و "
                     "برگردانید. تغییرات شل ثبت نمی‌شوند.", tone="info")
             elif kind == "hook":
                 # Hook output is already in the tool card/result; no extra
@@ -1502,6 +1513,19 @@ class WebHandler(BaseHTTPRequestHandler):
         if path == "/api/checkpoints":
             self._send_json(200, session.list_checkpoints())
             return
+        if path == "/api/checkpoints/changes":
+            qs = parse_qs(urlparse(self.path).query)
+            try:
+                payload = session.checkpoint_changes(
+                    (qs.get("id") or [None])[0])
+            except ChatNotFound:
+                self._send_error_json(404, "checkpoint_not_found",
+                                      "این نوبت تغییر فایل پیدا نشد.")
+            except ValueError as e:
+                self._send_error_json(400, "bad_checkpoint", str(e))
+            else:
+                self._send_json(200, payload)
+            return
         if path == "/api/directories":
             qs = parse_qs(urlparse(self.path).query)
             try:
@@ -1780,7 +1804,7 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._send_error_json(409, "busy", str(e))
             except ChatNotFound:
                 self._send_error_json(404, "checkpoint_not_found",
-                                      "این نقطهٔ بازگشت پیدا نشد.")
+                                      "این نوبت تغییر فایل پیدا نشد.")
             except ValueError as e:
                 self._send_error_json(400, "bad_checkpoint", str(e))
             else:

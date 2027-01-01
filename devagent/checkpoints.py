@@ -17,6 +17,7 @@ noted as skipped instead of copied.  Binary files are stored as-is
 """
 
 import base64
+import difflib
 import hashlib
 import json
 import os
@@ -149,6 +150,62 @@ class CheckpointStore:
         prefixed = [c for c in checkpoints if c["id"].startswith(text)]
         return prefixed[0] if len(prefixed) == 1 else None
 
+    def changes(self, selector=None):
+        """Full change list for one checkpoint: per-file status and a
+        unified diff of the snapshotted (before) content vs. the file's
+        current content. Only the before content is stored, so the diff
+        is before -> now; rollback would restore the before side."""
+        checkpoint = self.get(selector)
+        if checkpoint is None:
+            return None
+        files = []
+        for entry in checkpoint.get("files") or []:
+            absolute = entry.get("path", "")
+            display = self._display_path(absolute)
+            item = {"path": display, "existed": bool(entry.get("existed")),
+                    "skipped": entry.get("skipped"),
+                    "binary": bool(entry.get("binary")),
+                    "status": None, "diff": None, "diff_truncated": False}
+            if entry.get("skipped"):
+                item["status"] = "skipped"
+                files.append(item)
+                continue
+            before = (base64.b64decode(entry.get("content_b64") or "")
+                      if entry.get("existed") else None)
+            current = None
+            if os.path.isfile(absolute):
+                try:
+                    with open(absolute, "rb") as f:
+                        current = f.read(2_000_000)
+                except OSError:
+                    current = None
+            if before is None:
+                item["status"] = "created" if current is not None else "unchanged"
+            elif current is None:
+                item["status"] = "deleted_now"
+            elif current == before:
+                item["status"] = "unchanged"
+            else:
+                item["status"] = "modified"
+            binary = item["binary"] or (current is not None and b"\x00" in current)
+            item["binary"] = bool(binary)
+            if not binary and item["status"] in ("created", "modified", "deleted_now"):
+                before_lines = (before or b"").decode("utf-8", "replace").splitlines(keepends=True)
+                current_lines = (current or b"").decode("utf-8", "replace").splitlines(keepends=True)
+                diff = "".join(difflib.unified_diff(
+                    before_lines, current_lines,
+                    fromfile=f"{display} (پیش از نوبت)",
+                    tofile=f"{display} (اکنون)"))
+                if len(diff) > 20000:
+                    diff = diff[:20000]
+                    item["diff_truncated"] = True
+                item["diff"] = diff
+            files.append(item)
+        return {"id": checkpoint["id"],
+                "created_at": checkpoint.get("created_at", 0),
+                "label": checkpoint.get("label", ""), "files": files}
+
+
     # -- rollback --------------------------------------------------------
 
     def rollback(self, selector=None):
@@ -211,7 +268,7 @@ class CheckpointManager:
 
     def __init__(self, store, label=""):
         self.store = store
-        self.label = " ".join(str(label or "").split())[:120]
+        self.label = str(label or "").strip()[:8000]
         self.checkpoint = None  # created lazily on the first mutation
         self._seen = set()
 
