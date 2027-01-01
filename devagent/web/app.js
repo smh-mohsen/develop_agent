@@ -11,7 +11,9 @@
   const els = {
     sidebar: $("sidebar"),
     sidebarScrim: $("sidebarScrim"),
-    menuBtn: $("menuBtn"),
+    toggleRightSidebarBtn: $("toggleRightSidebarBtn"),
+    toggleLeftSidebarBtn: $("toggleLeftSidebarBtn"),
+    filesSidebar: $("filesSidebar"),
     versionText: $("versionText"),
     ctxTotal: $("ctxTotal"),
     ctxMax: $("ctxMax"),
@@ -34,7 +36,6 @@
     compactBtn: $("compactBtn"),
     compactBtnLabel: $("compactBtnLabel"),
     newChatBtn: $("newChatBtn"),
-    newChatMiniBtn: $("newChatMiniBtn"),
     chatList: $("chatList"),
     topProjectName: $("topProjectName"),
     topModelName: $("topModelName"),
@@ -154,7 +155,7 @@
     { name: "/new", desc: "شروع یک گفتگوی تازه" },
     { name: "/clear", desc: "پاک‌کردن گفتگوی فعال" },
     { name: "/settings", desc: "ارائه‌دهنده‌ها، قوانین مجوز، قلاب‌ها و سرورهای MCP" },
-    { name: "/checkpoints", desc: "نمایش نقطه‌های بازگشت این گفتگو" },
+    { name: "/checkpoints", desc: "نمایش فایل‌های تغییرکردهٔ این گفتگو" },
     { name: "/help", desc: "بازکردن راهنمای دستورها" },
     { name: "/exit", desc: "راهنمای بستن Web UI" },
   ];
@@ -1203,7 +1204,7 @@
     const checkpoints = Array.isArray(state.checkpoints) ? state.checkpoints : [];
     if (!checkpoints.length) {
       els.checkpointList.appendChild(
-        div("chat-list-empty", "هنوز نقطهٔ بازگشتی برای این گفتگو نیست."));
+        div("chat-list-empty", "هنوز فایلی در این گفتگو تغییر نکرده است."));
       return;
     }
     checkpoints.forEach((cp) => {
@@ -1219,7 +1220,7 @@
       const rollbackBtn = el("button", "checkpoint-rollback-btn", "بازگردانی");
       rollbackBtn.type = "button";
       rollbackBtn.disabled = state.busy || state.checkpointBusy || !state.connected;
-      rollbackBtn.title = "بازگردانی فایل‌های این نقطه";
+      rollbackBtn.title = "بازگردانی فایل‌ها به حالت پیش از این نوبت";
       rollbackBtn.addEventListener("click", () => rollbackCheckpoint(cp));
       head.appendChild(rollbackBtn);
       item.appendChild(head);
@@ -1239,16 +1240,16 @@
     try {
       const res = await fetch("/api/checkpoints", { headers: { Accept: "application/json" } });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || "خواندن نقطه‌های بازگشت ناموفق بود.");
+      if (!res.ok) throw new Error(data.message || "خواندن فایل‌های تغییرکرده ناموفق بود.");
       state.checkpoints = Array.isArray(data.checkpoints) ? data.checkpoints : [];
       renderCheckpoints();
       if (showToast) {
         toast(state.checkpoints.length
-          ? `${faNum(state.checkpoints.length)} نقطهٔ بازگشت برای این گفتگو هست.`
-          : "هنوز نقطهٔ بازگشتی برای این گفتگو نیست.", "info");
+          ? `${faNum(state.checkpoints.length)} نوبت تغییر فایل در این گفتگو هست.`
+          : "هنوز فایلی در این گفتگو تغییر نکرده است.", "info");
       }
     } catch (err) {
-      if (showToast) toast(err.message || "خواندن نقطه‌های بازگشت ناموفق بود.", "error");
+      if (showToast) toast(err.message || "خواندن فایل‌های تغییرکرده ناموفق بود.", "error");
     }
   }
 
@@ -1256,7 +1257,7 @@
     if (state.busy || state.checkpointBusy) return;
     const files = (cp.files || []).map((f) => f.path).join("\n");
     const ok = window.confirm(
-      `به نقطهٔ بازگشت ${cp.id} برگردیم؟\n` +
+      `فایل‌ها به حالت پیش از نوبت ${cp.id} برگردند؟\n` +
       "فایل‌های تغییرکرده به محتوای آن لحظه برمی‌گردند و فایل‌های ساخته‌شده در آن نوبت حذف می‌شوند. " +
       "تغییرات شل برنمی‌گردند." +
       (files ? `\n\n${files}` : ""));
@@ -1823,7 +1824,6 @@
     els.compactBtnLabel.textContent = state.compacting ? "در حال فشرده‌سازی…" : "فشرده‌سازی";
     els.refreshContextBtn.disabled = !editable;
     els.newChatBtn.disabled = blockChats;
-    if (els.newChatMiniBtn) els.newChatMiniBtn.disabled = blockChats;
     setChatControlsDisabled(blockChats);
 
     if (els.modeLabel) els.modeLabel.textContent = modeLabelFor(state.mode);
@@ -1869,7 +1869,7 @@
     }
     if (name === "/checkpoints") {
       await refreshCheckpoints(true);
-      openSidebar();
+      showFilesSidebar();
       return;
     }
     if (name === "/exit" || name === "/quit") {
@@ -2618,16 +2618,76 @@
   // Sidebar drawer + help dialog
   // ------------------------------------------------------------------
 
+  // Both sidebars collapse/expand; the choice persists across reloads.
+  // On narrow screens they become drawers instead of collapsing.
+  const SIDEBAR_STATE_KEY = "devagent-sidebars";
+  const sidebarState = { right: true, left: true };
+  try {
+    const saved = JSON.parse(localStorage.getItem(SIDEBAR_STATE_KEY) || "{}");
+    if (typeof saved.right === "boolean") sidebarState.right = saved.right;
+    if (typeof saved.left === "boolean") sidebarState.left = saved.left;
+  } catch (_) { /* ignore */ }
+
+  function applySidebarState() {
+    document.body.classList.toggle("sidebar-right-collapsed", !sidebarState.right);
+    document.body.classList.toggle("sidebar-left-collapsed", !sidebarState.left);
+    if (els.toggleRightSidebarBtn) {
+      els.toggleRightSidebarBtn.setAttribute("aria-expanded",
+        sidebarState.right ? "true" : "false");
+      els.toggleRightSidebarBtn.setAttribute("aria-label",
+        sidebarState.right ? "جمع‌کردن پنل گفتگوها" : "بازکردن پنل گفتگوها");
+    }
+    if (els.toggleLeftSidebarBtn) {
+      els.toggleLeftSidebarBtn.setAttribute("aria-expanded",
+        sidebarState.left ? "true" : "false");
+      els.toggleLeftSidebarBtn.setAttribute("aria-label",
+        sidebarState.left
+          ? "جمع‌کردن پنل فایل‌های تغییرکرده"
+          : "بازکردن پنل فایل‌های تغییرکرده");
+    }
+  }
+
+  function toggleSidebar(side) {
+    const narrow = window.matchMedia
+      && window.matchMedia("(max-width: 980px)").matches;
+    if (narrow) {
+      const panel = side === "left" ? els.filesSidebar : els.sidebar;
+      const opening = panel && !panel.classList.contains("open");
+      closeSidebar();
+      if (opening && panel) {
+        panel.classList.add("open");
+        els.sidebarScrim.hidden = false;
+      }
+      return;
+    }
+    sidebarState[side] = !sidebarState[side];
+    try {
+      localStorage.setItem(SIDEBAR_STATE_KEY, JSON.stringify(sidebarState));
+    } catch (_) { /* ignore */ }
+    applySidebarState();
+  }
+
+  function showFilesSidebar() {
+    const narrow = window.matchMedia
+      && window.matchMedia("(max-width: 980px)").matches;
+    if (narrow) {
+      closeSidebar();
+      if (els.filesSidebar) els.filesSidebar.classList.add("open");
+      els.sidebarScrim.hidden = false;
+    } else if (!sidebarState.left) {
+      toggleSidebar("left");
+    }
+  }
+
   function openSidebar() {
     els.sidebar.classList.add("open");
     els.sidebarScrim.hidden = false;
-    els.menuBtn.setAttribute("aria-expanded", "true");
   }
 
   function closeSidebar() {
     els.sidebar.classList.remove("open");
+    if (els.filesSidebar) els.filesSidebar.classList.remove("open");
     els.sidebarScrim.hidden = true;
-    els.menuBtn.setAttribute("aria-expanded", "false");
   }
 
   function openHelp() {
@@ -2654,7 +2714,7 @@
     updateSidebar();
     renderChatList();
     renderCheckpoints();
-    refreshSettingsStatus();
+    updateSettingsButtons();
     renderAttachments();
     renderChat();
     updateComposer();
@@ -2785,15 +2845,23 @@
       if (!e.target.closest || !e.target.closest(".combo")) closeMenus();
     });
 
-    els.menuBtn.addEventListener("click", () => {
-      if (els.sidebar.classList.contains("open")) closeSidebar();
-      else openSidebar();
-    });
+    if (els.toggleRightSidebarBtn) {
+      els.toggleRightSidebarBtn.addEventListener("click",
+        () => toggleSidebar("right"));
+    }
+    if (els.toggleLeftSidebarBtn) {
+      els.toggleLeftSidebarBtn.addEventListener("click",
+        () => toggleSidebar("left"));
+    }
     els.sidebarScrim.addEventListener("click", closeSidebar);
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         closeMenus();
-        if (els.sidebar.classList.contains("open")) closeSidebar();
+        if (els.sidebar.classList.contains("open")
+            || (els.filesSidebar
+                && els.filesSidebar.classList.contains("open"))) {
+          closeSidebar();
+        }
       }
       handlePermissionShortcut(e);
     });
@@ -2810,7 +2878,6 @@
       els.stopBtn.disabled = false;
     });
     els.newChatBtn.addEventListener("click", createNewChat);
-    if (els.newChatMiniBtn) els.newChatMiniBtn.addEventListener("click", createNewChat);
 
     els.composer.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -2867,8 +2934,9 @@
   }
 
   initTheme();
+  applySidebarState();
   bindEvents();
-  refreshSettingsStatus();
+  updateSettingsButtons();
   updateComposer();
   connect();
 })();
