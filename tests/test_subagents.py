@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from devagent import agent, webui
+from devagent import agent, cli, webstore, webui
 
 
 def _call(name, args, call_id):
@@ -56,7 +56,8 @@ def _tool_names(tools):
 
 
 def _run(handler, tmp_path, monkeypatch, mode="build", ask=None,
-         usage_out=None, events=None, stop_event=None):
+         usage_out=None, events=None, stop_event=None,
+         max_parallel_subagents=4):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(agent, "client", RoutingClient(handler))
     messages = [{"role": "system", "content": "S"},
@@ -64,6 +65,7 @@ def _run(handler, tmp_path, monkeypatch, mode="build", ask=None,
     answer = agent.run_agent(
         messages, ask or (lambda *a: "yes"), mode=mode,
         usage_out=usage_out, stop_event=stop_event,
+        max_parallel_subagents=max_parallel_subagents,
         on_event=(lambda k, d: events.append((k, d))) if events is not None
         else None)
     return answer, messages
@@ -263,3 +265,126 @@ def test_web_subagent_card_fields(tmp_path, monkeypatch):
         encoding="utf-8")
     assert "گزارش زیرایجنت" in app_js
     assert 'task: "زیرایجنت"' in app_js
+
+
+def test_parallel_limit_is_honored(tmp_path, monkeypatch):
+    state = {"main": 0, "now": 0, "max": 0}
+    lock = threading.Lock()
+
+    def handler(messages, tools):
+        if _is_sub(messages):
+            with lock:
+                state["now"] += 1
+                state["max"] = max(state["max"], state["now"])
+            time.sleep(0.08)
+            with lock:
+                state["now"] -= 1
+            return _msg(content="report")
+        state["main"] += 1
+        if state["main"] == 1:
+            return _msg(tool_calls=[
+                _call("task", {"task": f"SUBTASK-{i}",
+                               "subagent_type": "explore"}, f"t{i}")
+                for i in range(3)])
+        return _msg(content="done")
+
+    answer, _ = _run(handler, tmp_path, monkeypatch,
+                     max_parallel_subagents=2)
+    assert answer == "done"
+    assert state["max"] == 2
+    with pytest.raises(ValueError):
+        _run(handler, tmp_path, monkeypatch, max_parallel_subagents=0)
+    with pytest.raises(ValueError):
+        _run(handler, tmp_path, monkeypatch, max_parallel_subagents=11)
+
+
+def test_max_parallel_setting_validation_and_preservation(tmp_path):
+    state = str(tmp_path / "state")
+    assert webstore.load_settings(state)["max_parallel_subagents"] == 4
+    saved = webstore.set_max_parallel_subagents(state, 7)
+    assert saved["max_parallel_subagents"] == 7
+    for bad in (0, 11, 2.5, "3", True, None):
+        with pytest.raises(ValueError):
+            webstore.set_max_parallel_subagents(state, bad)
+    # Provider and legacy saves preserve the general setting.
+    saved = webstore.upsert_provider(state, {
+        "name": "Alpha", "base_url": "https://alpha.test/v1",
+        "model": "m1", "api_key": "sk-alpha"})
+    assert saved["max_parallel_subagents"] == 7
+    saved = webstore.save_settings(state, {"model": "m2"})
+    assert saved["max_parallel_subagents"] == 7
+    # A hand-edited invalid value falls back to the default on load.
+    raw = json.loads((tmp_path / "state" / "settings.json").read_text(
+        encoding="utf-8"))
+    raw["max_parallel_subagents"] = 99
+    (tmp_path / "state" / "settings.json").write_text(
+        json.dumps(raw), encoding="utf-8")
+    assert webstore.load_settings(state)["max_parallel_subagents"] == 4
+
+
+def test_settings_payload_and_save_max_parallel(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    state = str(tmp_path / "state")
+    session = webui.AgentSession(str(tmp_path), prefetch=False,
+                                 state_dir=state)
+    try:
+        assert session.settings_info()["settings"][
+            "max_parallel_subagents"] == 4
+        result = session.update_max_parallel_subagents(6)
+        assert result["settings"]["max_parallel_subagents"] == 6
+        assert webstore.load_settings(state)["max_parallel_subagents"] == 6
+        with pytest.raises(ValueError):
+            session.update_max_parallel_subagents(0)
+        with pytest.raises(ValueError):
+            session.update_max_parallel_subagents("6")
+    finally:
+        session.close()
+    from pathlib import Path
+    root = Path(webui.STATIC_ROOT)
+    html = (root / "index.html").read_text(encoding="utf-8")
+    js = (root / "app.js").read_text(encoding="utf-8")
+    assert "حداکثر زیرایجنت موازی" in html
+    assert 'id="maxParallelSubagents"' in html
+    assert 'min="1" max="10"' in html
+    assert "/api/settings/general" in js
+    assert "max_parallel_subagents" in js
+
+
+def test_web_turn_reads_max_parallel_setting(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    state = str(tmp_path / "state")
+    webstore.set_max_parallel_subagents(state, 6)
+    captured = {}
+
+    def fake_run_agent(messages, ask_user, max_parallel_subagents=None,
+                       **kwargs):
+        captured["max_parallel_subagents"] = max_parallel_subagents
+        captured.update(kwargs)
+        return "ok"
+
+    monkeypatch.setattr(webui, "run_agent", fake_run_agent)
+    session = webui.AgentSession(str(tmp_path), prefetch=False,
+                                 state_dir=state)
+    try:
+        session._run_turn(session.active_chat_id, "hi")
+    finally:
+        session.close()
+    assert captured["max_parallel_subagents"] == 6
+
+
+def test_cli_turn_reads_max_parallel_setting(tmp_path, monkeypatch):
+    state = tmp_path / "state"
+    monkeypatch.setenv("DEVAGENT_STATE_DIR", str(state))
+    monkeypatch.setenv("DEVAGENT_API_KEY", "sk-test")
+    monkeypatch.setattr(cli.llm, "API_KEY", "sk-test")
+    webstore.set_max_parallel_subagents(str(state), 7)
+    captured = {}
+
+    def fake_run_agent(messages, ask_user, **kwargs):
+        captured.update(kwargs)
+        return "ok"
+
+    monkeypatch.setattr(cli, "run_agent", fake_run_agent)
+    assert cli.main(["--cwd", str(tmp_path), "--no-prefetch",
+                     "-p", "hi"]) == 0
+    assert captured["max_parallel_subagents"] == 7
