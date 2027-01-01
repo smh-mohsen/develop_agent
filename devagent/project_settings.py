@@ -103,6 +103,7 @@ TOOL_ALIASES = {
     "webfetch": "web_fetch", "web_fetch": "web_fetch",
     "websearch": "web_search", "web_search": "web_search",
     "task": "task",
+    "remember": "remember",
 }
 DISPLAY_NAMES = {
     "run_bash": "Bash", "edit_file": "Edit", "write_file": "Write",
@@ -111,6 +112,7 @@ DISPLAY_NAMES = {
     "background_output": "BackgroundOutput",
     "background_stop": "BackgroundStop",
     "web_fetch": "WebFetch", "web_search": "WebSearch", "task": "Task",
+    "remember": "Remember",
 }
 FILE_TOOLS = {"read_file", "write_file", "edit_file"}
 
@@ -165,7 +167,7 @@ def parse_rule_pattern(pattern):
             raise ValueError(
                 f"ابزار ناشناخته در قانون: {raw_tool} "
                 "(Bash, Edit, Write, Read, Glob, Grep, BackgroundList, "
-                "BackgroundOutput, BackgroundStop, WebFetch, WebSearch, Task, "
+                "BackgroundOutput, BackgroundStop, WebFetch, WebSearch, Task, Remember, "
                 "mcp__<server>__<tool>)")
     inner = match.group(2)
     if inner is not None:
@@ -270,6 +272,9 @@ def rule_matches(rule, tool, args, project_dir="."):
         return fnmatch.fnmatchcase(str(args.get("url", "")), inner)
     if tool == "web_search":
         return fnmatch.fnmatchcase(str(args.get("query", "")), inner)
+    if tool == "remember":
+        # e.g. Remember(secret*) -- glob on the note text.
+        return fnmatch.fnmatchcase(str(args.get("note", "")), inner)
     if tool == "task":
         # e.g. Task(explore) or Task(general); glob on the type.
         return fnmatch.fnmatchcase(str(args.get("subagent_type", "")), inner)

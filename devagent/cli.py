@@ -18,6 +18,7 @@ from .context.budget import (COMPACT_AT, CONTEXT_WINDOW, context_breakdown,
 from .context.compact import compact
 from .context.prefetch import project_snapshot
 from .context.system import build_system_prompt
+from .context import memory as memory_mod
 from .ui import ask_user
 
 HELP = """Commands:
@@ -35,6 +36,7 @@ HELP = """Commands:
   /bg        list background processes (servers/watchers)
   /bg output ID  show a background process's recent output
   /bg stop ID    stop a background process
+  /memory    show instruction files and memory notes
   /help      show this help
   /exit      quit
 
@@ -284,7 +286,9 @@ def main(argv=None):
         restore_exact(messages, session.get("exact_context"))
         print(f"resumed session {session['id']}: {session.get('title', '')}")
     first_turn = [len(messages) <= 1]
-    memory_loaded = "# Project instructions" in messages[0]["content"]
+    memory_loaded = any(tag in messages[0]["content"] for tag in
+                        ("<project_instructions", "<user_instructions",
+                         "<memory_notes"))
 
     def user_content(text):
         # Week 6 pre-fetch: seed the first user turn with the file tree so the
@@ -496,6 +500,19 @@ def main(argv=None):
                 print(BG_MANAGER.stop(parts[2]))
             else:
                 print("usage: /bg | /bg output ID | /bg stop ID")
+            continue
+        if text == "/memory":
+            status = memory_mod.memory_status(os.getcwd())
+            print("instruction files:")
+            for s in status["instructions"]:
+                mark = "loaded" if s["exists"] else "not found"
+                print(f"  {s['label']}  ({mark})")
+            print(f"memory notes ({status['notes_path']}):")
+            if status["notes"]:
+                for note in status["notes"]:
+                    print(f"  - {note}")
+            else:
+                print("  (none)")
             continue
         if text.startswith("/"):
             print(f"unknown command: {text} — type /help")

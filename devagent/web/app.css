@@ -3296,7 +3296,7 @@ kbd {
 .project-settings h3 { margin: 0; font-size: 0.95rem; }
 .project-settings h4 { margin: 8px 0 0; font-size: 0.82rem; color: var(--ink-soft); }
 .rule-list, .hook-list, .mcp-list { display: flex; flex-direction: column; gap: 6px; }
-.rule-row, .hook-row {
+.rule-row, .hook-row, .memory-note-row {
   display: flex;
   gap: 6px;
   align-items: center;
@@ -3322,7 +3322,7 @@ kbd {
 .mcp-timeout, .mcp-startup-timeout { width: 84px; font-family: var(--font-mono); }
 .mcp-disabled-wrap { display: flex; gap: 4px; align-items: center; font-size: 0.76rem; }
 .mcp-status { font-size: 0.74rem; color: var(--ink-soft); overflow-wrap: anywhere; }
-.rule-row select, .rule-row input, .hook-row input,
+.rule-row select, .rule-row input, .hook-row input, .memory-note-row input,
 .mcp-row select, .mcp-row input, .mcp-row textarea {
   padding: 8px 10px;
   border-radius: 10px;
@@ -3333,6 +3333,7 @@ kbd {
   outline: none;
 }
 .rule-row select:focus, .rule-row input:focus, .hook-row input:focus,
+.memory-note-row input:focus,
 .mcp-row select:focus, .mcp-row input:focus, .mcp-row textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -3922,3 +3923,9 @@ body:not(.sidebar-left-collapsed) .left-edge-tab.is-active {
 @media (prefers-reduced-motion: reduce) {
   .left-edge-tab .sidebar-strip-badge { animation: none; }
 }
+
+.memory-note-row input { flex: 1; min-width: 180px; }
+.memory-note-list, .memory-sources { display: grid; gap: 6px; }
+.memory-source { display: flex; justify-content: space-between; gap: 8px;
+  font-size: 0.76rem; color: var(--ink-soft); }
+.memory-source code { direction: ltr; }

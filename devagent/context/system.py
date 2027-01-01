@@ -39,6 +39,10 @@ code, identifiers, paths, and command output as they are.
   parallel. Do not delegate trivial lookups you can do in one or two
   tool calls, work that needs this conversation's context, or anything
   whose result you cannot verify afterwards.
+- When the user asks you to remember something, or states a stable
+  preference or project fact that will matter in future sessions, save
+  it with the remember tool (one short sentence). Never remember
+  secrets or transient task state.
 - Ask the user only when an ambiguity would materially change the outcome
   and cannot be resolved from the code. Otherwise state your assumption
   briefly and proceed.
@@ -108,7 +112,7 @@ def build_system_prompt():
     gs = git_status()
     if gs:
         parts.append(f"# Git status\n{gs}")  # 3. dynamic git
-    project = load_project_memory()  # 4. AGENTS.md (Part 3)
+    project = load_project_memory()  # 4. instructions + memory notes
     if project:
         parts.append(project)
     return "\n\n".join(parts)

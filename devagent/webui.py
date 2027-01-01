@@ -34,6 +34,7 @@ from .context.budget import (COMPACT_AT, CONTEXT_WINDOW,
 from .context.compact import compact
 from .context.prefetch import project_snapshot
 from .context.system import build_system_prompt
+from .context import memory as memory_mod
 from .tools.fs import READ_STATE
 from .tools.background import MANAGER as BG_MANAGER
 
@@ -536,8 +537,10 @@ class AgentSession:
             "name": os.path.basename(self.cwd) or self.cwd,
             "cwd": self.cwd,
             "branch": self.branch,
-            "memory_loaded": "# Project instructions" in (
-                self.messages[0]["content"] if self.messages else ""),
+            "memory_loaded": any(tag in (
+                self.messages[0]["content"] if self.messages else "")
+                for tag in ("<project_instructions", "<user_instructions",
+                            "<memory_notes")),
             "prefetch": self.prefetch,
             "prefetch_files": self.prefetch_files,
         }
@@ -675,6 +678,20 @@ class AgentSession:
             self._emit_locked(payload)
             return {k: payload[k] for k in ("settings", "path", "exists",
                                             "error", "mcp")}
+
+    def memory_info(self):
+        with self.lock:
+            return memory_mod.memory_status(self.cwd)
+
+    def update_memory_notes(self, notes):
+        with self.lock:
+            if self.closed:
+                raise SessionBusy("سرور در حال بسته‌شدن است.")
+            if self.busy:
+                raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
+            root = memory_mod.find_repo_root(self.cwd)
+            memory_mod.write_notes(root, notes)
+            return memory_mod.memory_status(self.cwd)
 
     def list_checkpoints(self):
         with self.lock:
@@ -1566,6 +1583,9 @@ class WebHandler(BaseHTTPRequestHandler):
         if path == "/api/project-settings":
             self._send_json(200, session.project_settings_info())
             return
+        if path == "/api/memory":
+            self._send_json(200, session.memory_info())
+            return
         if path == "/api/checkpoints":
             self._send_json(200, session.list_checkpoints())
             return
@@ -1835,6 +1855,20 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._send_error_json(
                     500, "save_failed",
                     f"ذخیرهٔ تنظیمات پروژه ممکن نشد: {e}")
+            else:
+                self._send_json(200, {"ok": True, **result})
+            return
+
+        if path == "/api/memory":
+            try:
+                result = session.update_memory_notes(data.get("notes"))
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ValueError as e:
+                self._send_error_json(400, "bad_memory", str(e))
+            except OSError as e:
+                self._send_error_json(
+                    500, "save_failed", f"ذخیرهٔ حافظه ممکن نشد: {e}")
             else:
                 self._send_json(200, {"ok": True, **result})
             return

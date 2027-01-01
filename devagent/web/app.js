@@ -133,6 +133,11 @@
     addPostHookBtn: $("addPostHookBtn"),
     mcpList: $("mcpList"),
     addMcpBtn: $("addMcpBtn"),
+    memorySources: $("memorySources"),
+    memoryNoteList: $("memoryNoteList"),
+    addMemoryNoteBtn: $("addMemoryNoteBtn"),
+    saveMemoryBtn: $("saveMemoryBtn"),
+    memoryError: $("memoryError"),
 
   };
 
@@ -963,6 +968,7 @@
     renderGeneralSettings();
     updateSettingsButtons();
     loadProjectSettings();
+    loadMemory();
     if (typeof els.settingsDialog.showModal === "function") {
       if (!els.settingsDialog.open) els.settingsDialog.showModal();
     } else {
@@ -1275,6 +1281,87 @@
     } finally {
       state.projectSettingsSaving = false;
       updateSettingsButtons();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Memory section (instruction files + .devagent/memory.md notes)
+
+  function showMemoryError(message) {
+    if (!els.memoryError) return;
+    els.memoryError.hidden = !message;
+    els.memoryError.textContent = message || "";
+  }
+
+  function addMemoryNoteRow(note) {
+    if (!els.memoryNoteList) return;
+    const row = div("memory-note-row");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "memory-note-input";
+    input.maxLength = 500;
+    input.value = note || "";
+    input.placeholder = "یک واقعیت ماندگار دربارهٔ پروژه";
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn btn-ghost btn-sm";
+    del.textContent = "حذف";
+    del.addEventListener("click", () => row.remove());
+    row.append(input, del);
+    els.memoryNoteList.append(row);
+  }
+
+  function renderMemory(data) {
+    if (els.memorySources) {
+      els.memorySources.textContent = "";
+      ((data && data.instructions) || []).forEach((s) => {
+        const row = div("memory-source");
+        const label = document.createElement("code");
+        label.textContent = s.label;
+        const status = document.createElement("span");
+        status.textContent = s.exists
+          ? `بارگذاری می‌شود (${faNum(s.chars)} بایت)` : "یافت نشد";
+        row.append(label, status);
+        els.memorySources.append(row);
+      });
+    }
+    if (els.memoryNoteList) {
+      els.memoryNoteList.textContent = "";
+      ((data && data.notes) || []).forEach(addMemoryNoteRow);
+    }
+    showMemoryError("");
+  }
+
+  async function loadMemory() {
+    try {
+      const res = await fetch("/api/memory", { headers: { Accept: "application/json" } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "خواندن حافظه ناموفق بود.");
+      renderMemory(data);
+    } catch (err) {
+      showMemoryError(err.message || "خواندن حافظه ناموفق بود.");
+    }
+  }
+
+  async function saveMemory() {
+    if (!state.connected) { showMemoryError("ارتباط با سرور برقرار نیست."); return; }
+    const notes = els.memoryNoteList
+      ? Array.from(els.memoryNoteList.querySelectorAll(".memory-note-input"))
+          .map((input) => input.value.trim()).filter(Boolean)
+      : [];
+    showMemoryError("");
+    try {
+      const res = await fetch("/api/memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notes }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "ذخیرهٔ حافظه ناموفق بود.");
+      renderMemory(data);
+      toast("حافظه ذخیره شد.", "good");
+    } catch (err) {
+      showMemoryError(err.message || "ذخیرهٔ حافظه ناموفق بود.");
     }
   }
 
@@ -2728,6 +2815,7 @@
     web_fetch: "خواندن صفحهٔ وب",
     web_search: "جست‌وجو در وب",
     task: "زیرایجنت",
+    remember: "به خاطر بسپار",
   };
 
   const STATUS_LABELS = {
@@ -2757,6 +2845,8 @@
         return String(a.query ?? "");
       case "task":
         return String(a.task ?? "").slice(0, 120);
+      case "remember":
+        return String(a.note ?? "");
       case "glob_files":
         return String(a.pattern ?? "");
       case "grep_search":
@@ -3362,6 +3452,8 @@
     if (els.addPreHookBtn) els.addPreHookBtn.addEventListener("click", () => addHookRow(els.preHookList, {}));
     if (els.addPostHookBtn) els.addPostHookBtn.addEventListener("click", () => addHookRow(els.postHookList, {}));
     if (els.addMcpBtn) els.addMcpBtn.addEventListener("click", () => addMcpRow("", {}, null));
+    if (els.addMemoryNoteBtn) els.addMemoryNoteBtn.addEventListener("click", () => addMemoryNoteRow(""));
+    if (els.saveMemoryBtn) els.saveMemoryBtn.addEventListener("click", saveMemory);
     document.querySelectorAll(".save-project-settings-btn").forEach((btn) => {
       btn.addEventListener("click", saveProjectSettings);
     });
