@@ -1342,6 +1342,7 @@
     modified: "تغییرکرده",
     unchanged: "بدون تغییر نسبت به پیش از نوبت",
     deleted_now: "اکنون روی دیسک نیست",
+    deleted: "در این نوبت حذف شد",
     skipped: "رد شد",
   };
 
@@ -1362,6 +1363,12 @@
         els.changesLabel.hidden = false;
       }
       els.changesList.textContent = "";
+      if (changes.legacy) {
+        els.changesList.appendChild(div("change-file-note",
+          "این نوبت پیش از ثبت محتوای پایان نوبت انجام شده است؛ " +
+          "diff نسبت به محتوای فعلی فایل است و ممکن است تغییرات " +
+          "نوبت‌های بعدی را هم نشان دهد."));
+      }
       (changes.files || []).forEach((f) => {
         const block = div("change-file");
         const head = div("change-file-head");
@@ -1373,6 +1380,8 @@
         block.appendChild(head);
         if (f.skipped) {
           block.appendChild(div("change-file-note", f.skipped));
+        } else if (f.diff_note) {
+          block.appendChild(div("change-file-note", f.diff_note));
         } else if (f.binary) {
           block.appendChild(div("change-file-note",
             "فایل باینری است؛ پیش‌نمایش متنی ندارد و بازگردانی بایت‌به‌بایت انجام می‌شود."));
