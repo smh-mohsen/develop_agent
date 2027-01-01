@@ -28,8 +28,9 @@ def run_bash(command, reason="", timeout_s=120, background=False):
         from .background import MANAGER
         return MANAGER.start(command, reason=reason)
     timeout_s = min(timeout_s or 120, 600)
+    from .paths import project_root
     kwargs = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                  stdin=subprocess.DEVNULL,
+                  stdin=subprocess.DEVNULL, cwd=project_root(),
                   text=True, encoding="utf-8", errors="replace")
     if os.name != "nt":
         kwargs["start_new_session"] = True  # own process group, so we can kill the tree

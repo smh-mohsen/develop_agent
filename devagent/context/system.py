@@ -36,7 +36,13 @@ code, identifiers, paths, and command output as they are.
   (facts, constraints, files, what the report must contain). Use
   explore for read-only investigation and general when it must edit or
   run commands. Issue several task calls in one turn to run them in
-  parallel. Do not delegate trivial lookups you can do in one or two
+  parallel. Partition the work first: give each parallel subagent its
+  own files and state that partition in the task text -- parallel
+  subagents must never be assigned the same file. A general subagent
+  edits an isolated copy and its changes merge back file by file only
+  on success; a file that also changed in the main tree meanwhile is
+  a reported conflict and is not overwritten, so overlapping
+  assignments waste work. Do not delegate trivial lookups you can do in one or two
   tool calls, work that needs this conversation's context, or anything
   whose result you cannot verify afterwards.
 - When the user asks you to remember something, or states a stable
@@ -84,15 +90,15 @@ code, identifiers, paths, and command output as they are.
 - When the task is done, STOP and summarize; do not keep making changes."""
 
 
-def git_status():
+def git_status(cwd=None):
     try:
         branch = subprocess.run(
-            ["git", "branch", "--show-current"],
+            ["git", "branch", "--show-current"], cwd=cwd,
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=5,
         ).stdout.strip()
         short = subprocess.run(
-            ["git", "status", "--short"],
+            ["git", "status", "--short"], cwd=cwd,
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=5,
         ).stdout.strip()
@@ -101,18 +107,24 @@ def git_status():
         return ""
 
 
-def build_system_prompt():
+def build_system_prompt(root=None, memory_start=None):
+    """``root`` is the working tree the agent acts in (an isolated
+    subagent copy); ``memory_start`` is where instruction files and
+    memory notes are read from (the main tree, so a subagent gets the
+    same standing instructions as its parent)."""
+    cwd = root or os.getcwd()
     parts = [IDENTITY]  # 1. static (cacheable)
     env = (f"# Environment\n"
-           f"- cwd: {os.getcwd()}\n"
+           f"- cwd: {cwd}\n"
            f"- platform: {platform.system()} ({platform.machine()})\n"
            f"- date: {datetime.date.today().isoformat()}\n"
            f"- model: devagent using {MODEL}")
     parts.append(env)  # 2. dynamic env
-    gs = git_status()
+    gs = git_status(cwd) if root else git_status()
     if gs:
         parts.append(f"# Git status\n{gs}")  # 3. dynamic git
-    project = load_project_memory()  # 4. instructions + memory notes
+    project = load_project_memory(memory_start or cwd) \
+        if (root or memory_start) else load_project_memory()
     if project:
         parts.append(project)
     return "\n\n".join(parts)
