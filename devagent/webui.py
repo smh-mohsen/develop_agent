@@ -281,6 +281,9 @@ class AgentSession:
             "api_key_hint": llm.mask_api_key(llm.API_KEY),
             "providers": providers,
             "active_provider_id": saved.get("active_provider_id"),
+            "max_parallel_subagents": saved.get(
+                "max_parallel_subagents",
+                webstore.DEFAULT_MAX_PARALLEL_SUBAGENTS),
         }
 
     def _apply_active_provider_locked(self, saved):
@@ -349,6 +352,13 @@ class AgentSession:
         with self.lock:
             self._provider_guard_locked()
             saved = webstore.set_active_provider(self.state_dir, provider_id)
+            return self._apply_active_provider_locked(saved)
+
+    def update_max_parallel_subagents(self, value):
+        with self.lock:
+            self._provider_guard_locked()
+            saved = webstore.set_max_parallel_subagents(
+                self.state_dir, value)
             return self._apply_active_provider_locked(saved)
 
     def _new_chat_locked(self, title=None):
@@ -1015,6 +1025,13 @@ class AgentSession:
                     label=label)
             if "mcp_manager" in params:
                 kwargs["mcp_manager"] = self.mcp_manager
+            if "max_parallel_subagents" in params:
+                # Fresh shared settings for every turn.
+                saved = webstore.load_settings(self.state_dir) \
+                    if self.state_dir else {}
+                kwargs["max_parallel_subagents"] = saved.get(
+                    "max_parallel_subagents",
+                    webstore.DEFAULT_MAX_PARALLEL_SUBAGENTS)
             answer = run_agent(self.messages, self.ask_user, **kwargs)
         except AgentStopped:
             answer = "[stopped: قطع شد]"
@@ -1534,6 +1551,18 @@ class WebHandler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             self._send_json(200, session.settings_info())
             return
+        if path == "/api/settings/general":
+            try:
+                result = session.update_max_parallel_subagents(
+                    data.get("max_parallel_subagents"))
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ValueError as e:
+                self._send_error_json(400, "bad_settings", str(e))
+            else:
+                self._send_json(200, {"ok": True, **result})
+            return
+
         if path == "/api/project-settings":
             self._send_json(200, session.project_settings_info())
             return

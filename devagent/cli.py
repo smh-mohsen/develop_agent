@@ -347,12 +347,18 @@ def main(argv=None):
         checkpoint_manager = CheckpointManager(
             CheckpointStore(state_dir, os.getcwd(), session["id"]),
             label=text)
+        # Read shared settings for every turn so a limit changed in the
+        # Web UI applies to the next CLI turn without a restart.
+        turn_settings = webstore.load_settings(state_dir)
         print()
         try:
-            answer = run_agent(messages, ask_user, on_event=on_event,
-                               on_text=on_text, usage_out=turn_usage,
-                               checkpoint_manager=checkpoint_manager,
-                               mcp_manager=mcp_manager)
+            answer = run_agent(
+                messages, ask_user, on_event=on_event,
+                on_text=on_text, usage_out=turn_usage,
+                checkpoint_manager=checkpoint_manager,
+                mcp_manager=mcp_manager,
+                max_parallel_subagents=turn_settings[
+                    webstore.MAX_PARALLEL_SUBAGENTS_KEY])
         except (KeyboardInterrupt, AgentStopped):
             print("\n[interrupted]")
             add_usage(session_usage, turn_usage)

@@ -36,7 +36,8 @@ from .tools.specs import TOOL_SPECS
 
 MAX_STEPS = 40
 # Subagents (task tool): fresh-context delegates, one level deep only.
-MAX_CONCURRENT_SUBAGENTS = 4
+DEFAULT_MAX_CONCURRENT_SUBAGENTS = 4
+MAX_CONCURRENT_SUBAGENTS = DEFAULT_MAX_CONCURRENT_SUBAGENTS  # legacy alias
 MAX_SUBAGENT_STEPS = 20
 SUBAGENT_TIMEOUT_S = 600
 MAX_SUBAGENT_TIMEOUT_S = 1800
@@ -202,6 +203,7 @@ class _StreamingRejected(Exception):
 def run_agent(messages, ask_user, on_event=None, mode="build",
               stop_event=None, on_text=None, stream=False, usage_out=None,
               checkpoint_manager=None, mcp_manager=None,
+              max_parallel_subagents=DEFAULT_MAX_CONCURRENT_SUBAGENTS,
               _depth=0, _max_steps=None, _deadline=None):
     """Run the tool loop until the model answers.
 
@@ -217,8 +219,14 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
     .devagent/settings.json for every tool call. `mcp_manager`, if given,
     is synced with the settings file at turn start (connecting any newly
     configured MCP servers) and its tools join the model's list in build
-    mode only.
+    mode only. `max_parallel_subagents` bounds concurrent task calls in
+    this turn (callers read it from shared settings for every turn).
     """
+    if isinstance(max_parallel_subagents, bool) \
+            or not isinstance(max_parallel_subagents, int) \
+            or not 1 <= max_parallel_subagents <= 10:
+        raise ValueError(
+            "max_parallel_subagents must be an integer from 1 to 10")
     def emit(kind, **data):
         if on_event is not None:
             on_event(kind, data)
@@ -366,7 +374,7 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
             try:
                 if len(task_idx) > 1:
                     pool = ThreadPoolExecutor(
-                        max_workers=min(MAX_CONCURRENT_SUBAGENTS,
+                        max_workers=min(max_parallel_subagents,
                                         len(task_idx)),
                         thread_name_prefix="devagent-subagent")
                     futures = {i: pool.submit(run_one, i, calls[i])
