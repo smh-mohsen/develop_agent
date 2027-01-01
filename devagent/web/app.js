@@ -8,6 +8,8 @@
   const faDigits = (s) => String(s ?? "").replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
   const reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
+  const voice = { recognition: null, recording: false, baseText: "" };
+
   const els = {
     sidebar: $("sidebar"),
     sidebarScrim: $("sidebarScrim"),
@@ -59,6 +61,9 @@
     composerStatus: $("composerStatus"),
     composerStatusText: $("composerStatusText"),
     attachBtn: $("attachBtn"),
+    micBtn: $("micBtn"),
+    voiceStatus: $("voiceStatus"),
+    voiceLanguage: $("voiceLanguage"),
     fileInput: $("fileInput"),
     attachmentList: $("attachmentList"),
     modeBtn: $("modeBtn"),
@@ -910,6 +915,9 @@
       const value = Number(state.settings.max_parallel_subagents);
       els.maxParallelSubagents.value = Number.isInteger(value) ? value : 4;
     }
+    if (els.voiceLanguage) {
+      els.voiceLanguage.value = state.settings.voice_language || "fa-IR";
+    }
     showGeneralSettingsError("");
   }
 
@@ -922,8 +930,16 @@
       if (els.maxParallelSubagents) els.maxParallelSubagents.focus();
       return;
     }
+    const voiceLanguage = els.voiceLanguage
+      ? els.voiceLanguage.value.trim() : "fa-IR";
+    if (!/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(voiceLanguage)) {
+      showGeneralSettingsError("زبان ورودی صوتی معتبر نیست؛ نمونه: fa-IR");
+      if (els.voiceLanguage) els.voiceLanguage.focus();
+      return;
+    }
     if (await providerRequest("/api/settings/general",
-        { max_parallel_subagents: value }, "تنظیمات عمومی ذخیره شد.")) {
+        { max_parallel_subagents: value, voice_language: voiceLanguage },
+        "تنظیمات عمومی ذخیره شد.")) {
       renderGeneralSettings();
     }
   }
@@ -2768,6 +2784,7 @@
     if (els.modeLabel) els.modeLabel.textContent = modeLabelFor(state.mode);
     if (els.modeBtn) els.modeBtn.disabled = !editable;
     if (els.attachBtn) els.attachBtn.disabled = blockTools;
+    if (els.micBtn) els.micBtn.disabled = blockTools && !voice.recording;
     if (els.cwdBtn) els.cwdBtn.disabled = blockTools || state.chatActionBusy || state.cwdSaving;
 
     if (blockTools) closeMenus();
@@ -3918,6 +3935,98 @@
       });
     }
 
+
+  // ---- Persian voice input (browser speech recognition) ----
+  // Zero-download: uses the browser's SpeechRecognition when present.
+  // Depending on the browser, audio may be sent to the browser vendor's
+  // speech service; it is not guaranteed to stay on the device. No audio
+  // is sent to the devagent server. The transcript lands in the composer
+  // for editing and is never auto-sent.
+
+  function setVoiceStatus(message) {
+    if (!els.voiceStatus) return;
+    els.voiceStatus.hidden = !message;
+    els.voiceStatus.textContent = message || "";
+  }
+
+  function setVoiceRecording(on) {
+    voice.recording = on;
+    if (els.micBtn) {
+      els.micBtn.classList.toggle("is-recording", on);
+      els.micBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      els.micBtn.title = on ? "توقف ضبط صدا" : "ورودی صوتی فارسی";
+    }
+    setVoiceStatus(on ? "در حال شنیدن… برای توقف دوباره بزنید." : "");
+  }
+
+  function voiceErrorMessage(code) {
+    const messages = {
+      "not-allowed": "دسترسی به میکروفون داده نشد.",
+      "service-not-allowed": "سرویس تشخیص گفتار مرورگر اجازه نداد.",
+      "no-speech": "صدایی شنیده نشد؛ دوباره تلاش کنید.",
+      "audio-capture": "میکروفونی پیدا نشد.",
+      "network": "تشخیص گفتار مرورگر به شبکه نیاز داشت و نرسید.",
+      "language-not-supported": "مرورگر این زبان را برای تشخیص گفتار پشتیبانی نمی‌کند.",
+      "aborted": "",
+    };
+    return messages[code] !== undefined ? messages[code]
+      : "تشخیص گفتار ناموفق بود.";
+  }
+
+  function toggleVoiceInput() {
+    if (voice.recording && voice.recognition) {
+      voice.recognition.stop();
+      return;
+    }
+    const Recognition = window.SpeechRecognition
+      || window.webkitSpeechRecognition;
+    if (!Recognition) {
+      setVoiceStatus("این مرورگر تشخیص گفتار ندارد؛ در کروم یا اج امتحان کنید.");
+      return;
+    }
+    const recognition = new Recognition();
+    recognition.lang = (state.settings && state.settings.voice_language)
+      || "fa-IR";
+    recognition.interimResults = true;
+    recognition.continuous = true;
+    voice.baseText = els.promptInput.value;
+    let finalText = "";
+    recognition.onresult = (event) => {
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        if (result.isFinal) finalText += result[0].transcript;
+        else interim += result[0].transcript;
+      }
+      const spoken = (finalText + interim).trim();
+      const base = voice.baseText.trim();
+      els.promptInput.value = base && spoken
+        ? base + " " + spoken : base + spoken;
+      autoResize();
+    };
+    recognition.onerror = (event) => {
+      const message = voiceErrorMessage(event.error);
+      setVoiceRecording(false);
+      if (message) setVoiceStatus(message);
+    };
+    recognition.onend = () => {
+      voice.recognition = null;
+      setVoiceRecording(false);
+      els.promptInput.focus();
+    };
+    voice.recognition = recognition;
+    try {
+      recognition.start();
+      setVoiceRecording(true);
+    } catch (err) {
+      voice.recognition = null;
+      setVoiceStatus("شروع ضبط صدا ممکن نشد.");
+    }
+  }
+
+    if (els.micBtn) {
+      els.micBtn.addEventListener("click", toggleVoiceInput);
+    }
     if (els.attachBtn && els.fileInput) {
       els.attachBtn.addEventListener("click", () => els.fileInput.click());
       els.fileInput.addEventListener("change", () => {

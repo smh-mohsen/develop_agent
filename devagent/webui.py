@@ -301,6 +301,8 @@ class AgentSession:
                 "max_parallel_subagents",
                 webstore.DEFAULT_MAX_PARALLEL_SUBAGENTS),
             "prompt_templates": saved.get("prompt_templates") or [],
+            "voice_language": saved.get(
+                "voice_language", webstore.DEFAULT_VOICE_LANGUAGE),
         }
 
     def _apply_active_provider_locked(self, saved):
@@ -376,6 +378,16 @@ class AgentSession:
             self._provider_guard_locked()
             saved = webstore.set_max_parallel_subagents(
                 self.state_dir, value)
+            return self._apply_active_provider_locked(saved)
+
+    def update_general_settings(self, data):
+        with self.lock:
+            self._provider_guard_locked()
+            saved = webstore.set_general_settings(
+                self.state_dir,
+                max_parallel_subagents=data.get(
+                    "max_parallel_subagents"),
+                voice_language=data.get("voice_language"))
             return self._apply_active_provider_locked(saved)
 
     def _new_chat_locked(self, title=None):
@@ -1650,8 +1662,7 @@ class WebHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/settings/general":
             try:
-                result = session.update_max_parallel_subagents(
-                    data.get("max_parallel_subagents"))
+                result = session.update_general_settings(data)
             except SessionBusy as e:
                 self._send_error_json(409, "busy", str(e))
             except ValueError as e:
