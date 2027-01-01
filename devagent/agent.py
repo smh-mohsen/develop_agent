@@ -13,6 +13,7 @@ import json
 import os
 from types import SimpleNamespace
 
+from . import mcp as mcp_module
 from . import project_settings
 from .context.budget import (calibrate, count_context, count_messages,
                              record_exact_usage)
@@ -49,11 +50,16 @@ def clear_allowlist():
     ALLOWLIST.clear()
 
 
-def _specs_for_mode(mode):
+def _specs_for_mode(mode, mcp_manager=None):
     if mode in ("plan", "review"):
+        # MCP tools are excluded too: their effects are unknown, so they
+        # count as mutating.
         return [s for s in TOOL_SPECS
                 if s["function"]["name"] in READ_ONLY_TOOLS]
-    return TOOL_SPECS
+    specs = list(TOOL_SPECS)
+    if mcp_manager is not None:
+        specs.extend(mcp_manager.specs())
+    return specs
 
 
 def _is_overflow(exc):
@@ -162,7 +168,7 @@ class _StreamingRejected(Exception):
 
 def run_agent(messages, ask_user, on_event=None, mode="build",
               stop_event=None, on_text=None, stream=False, usage_out=None,
-              checkpoint_manager=None):
+              checkpoint_manager=None, mcp_manager=None):
     """Run the tool loop until the model answers.
 
     `on_event(kind, data)` is an optional observer used by the Web UI.
@@ -174,7 +180,10 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
     prompt/completion/total tokens for the turn. `checkpoint_manager`, if
     given, snapshots each file before its first write/edit of this turn
     (see checkpoints.py); project rules/hooks are loaded fresh from
-    .devagent/settings.json for every tool call.
+    .devagent/settings.json for every tool call. `mcp_manager`, if given,
+    is synced with the settings file at turn start (connecting any newly
+    configured MCP servers) and its tools join the model's list in build
+    mode only.
     """
     def emit(kind, **data):
         if on_event is not None:
@@ -184,7 +193,14 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
         return stop_event is not None and stop_event.is_set()
 
     shell_tool.STOP_EVENT = stop_event
-    specs = _specs_for_mode(mode)
+    if mcp_manager is not None:
+        # Pick up settings edits (new/removed servers) without a restart;
+        # a failed server contributes no tools and never blocks the turn.
+        try:
+            mcp_manager.ensure_current()
+        except Exception:
+            pass
+    specs = _specs_for_mode(mode, mcp_manager)
     overflow_retried = False
     for step in range(MAX_STEPS):
         if stopped():
@@ -290,7 +306,8 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
                 if stopped():
                     raise AgentStopped("stopped by user")
                 result = dispatch(call, ask_user, on_event, mode=mode,
-                                  checkpoint_manager=checkpoint_manager)
+                                  checkpoint_manager=checkpoint_manager,
+                                  mcp_manager=mcp_manager)
             except BaseException:
                 # Repair history: every remaining call gets an error
                 # result, so the next turn does not die with a 400.
@@ -306,7 +323,7 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
 
 
 def dispatch(call, ask_user, on_event=None, mode="build",
-             checkpoint_manager=None, settings=None):
+             checkpoint_manager=None, settings=None, mcp_manager=None):
     """Gate and run one tool call.
 
     Project rules/hooks come from .devagent/settings.json, reloaded for
@@ -336,13 +353,14 @@ def dispatch(call, ask_user, on_event=None, mode="build",
     if not isinstance(args, dict):
         return rejected("<tool_error>bad arguments: expected a JSON object</tool_error>",
                         "bad arguments")
-    if name not in TOOLS:
-        return rejected(f"<tool_error>unknown tool: {name}</tool_error>",
-                        "unknown tool", args=args)
     if mode in ("plan", "review") and name not in READ_ONLY_TOOLS:
+        # MCP tools land here too: unknown effects count as mutating.
         return rejected(
             f"<tool_error>{name} is not available in {mode} mode</tool_error>",
             f"{mode} mode is read-only", decision=Decision.DENY, args=args)
+    if name not in TOOLS and not mcp_module.is_mcp_tool(name):
+        return rejected(f"<tool_error>unknown tool: {name}</tool_error>",
+                        "unknown tool", args=args)
     project_dir = os.getcwd()
     settings_error = None
     if settings is None:
@@ -360,9 +378,13 @@ def dispatch(call, ask_user, on_event=None, mode="build",
         content = f"<tool_error>denied: {why}</tool_error>"
         emit("tool_result", call_id=call.id, content=content)
         return content
-    spec = next(s for s in TOOL_SPECS if s["function"]["name"] == name)
-    missing = [r for r in spec["function"]["parameters"]["required"]
-               if r not in args]
+    if mcp_module.is_mcp_tool(name):
+        required = mcp_manager.required_args(name) \
+            if mcp_manager is not None else []
+    else:
+        spec = next(s for s in TOOL_SPECS if s["function"]["name"] == name)
+        required = spec["function"]["parameters"]["required"]
+    missing = [r for r in required if r not in args]
     if missing:
         return rejected(
             f"<tool_error>bad arguments for {name}: missing {missing}</tool_error>",
@@ -399,7 +421,17 @@ def dispatch(call, ask_user, on_event=None, mode="build",
         if checkpoint_manager.snapshot_before(args.get("path", "")):
             emit("checkpoint", checkpoint=checkpoint_manager.summary())
     try:
-        content = TOOLS[name](**args)  # finally: run it
+        if mcp_module.is_mcp_tool(name):
+            # MCP mutations are not checkpoint-snapshotted (like shell).
+            if mcp_manager is None:
+                raise mcp_module.McpError(
+                    f"MCP tool '{name}' is not available "
+                    "(no MCP servers are connected in this session)")
+            content = mcp_manager.call(name, args)
+        else:
+            content = TOOLS[name](**args)  # finally: run it
+    except mcp_module.McpError as e:
+        content = f"<tool_error>{e}</tool_error>"
     except TypeError as e:
         content = f"<tool_error>bad arguments for {name}: {e}</tool_error>"
     except Exception as e:  # a tool failure is data for the model, not a crash

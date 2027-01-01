@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__, llm, project_settings, webstore
 from .checkpoints import CheckpointManager, CheckpointStore
+from .mcp import McpManager
 from .agent import ALLOWLIST, AgentStopped, clear_allowlist, run_agent
 from .usage import add_usage, empty_usage, estimate_cost
 from .context.budget import (COMPACT_AT, CONTEXT_WINDOW,
@@ -218,8 +219,12 @@ class AgentSession:
         self._current_tool_item = None
         self.chats = {}
         self.active_chat_id = None
+        # MCP servers connect at session start; failures are status, not
+        # fatal, and the settings page shows them.
+        self.mcp_manager = McpManager(self.cwd)
         with self.lock:
             self._load_chats_locked()
+        self.mcp_manager.ensure_current()
 
     # ------------------------------------------------------------------
     # state helpers (always called with self.lock held unless noted)
@@ -557,6 +562,10 @@ class AgentSession:
                 # replaces the broken file with a valid one.
                 payload["settings"] = project_settings.empty_settings()
                 payload["error"] = str(e)
+            if not self.busy:
+                # Reflect external edits to mcpServers in the status list.
+                self.mcp_manager.ensure_current()
+            payload["mcp"] = self.mcp_manager.status()
             return payload
 
     def update_project_settings(self, data):
@@ -566,12 +575,15 @@ class AgentSession:
             if self.busy:
                 raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
             clean = project_settings.save_settings(self.cwd, data)
+            # Reconnect MCP servers if their config changed, so the new
+            # tools (or the connection error) are visible right away.
+            self.mcp_manager.ensure_current()
             payload = {"type": "project_settings", "settings": clean,
                        "path": ".devagent/settings.json", "exists": True,
-                       "error": None}
+                       "error": None, "mcp": self.mcp_manager.status()}
             self._emit_locked(payload)
             return {k: payload[k] for k in ("settings", "path", "exists",
-                                            "error")}
+                                            "error", "mcp")}
 
     def list_checkpoints(self):
         with self.lock:
@@ -708,6 +720,11 @@ class AgentSession:
                 raise ValueError(f"تغییر پوشه ممکن نشد: {e}")
             self.cwd = os.path.abspath(os.getcwd())
             self.branch = _git_branch(self.cwd)
+            # MCP servers belong to the project: shut the old project's
+            # down and connect the new project's.
+            self.mcp_manager.close()
+            self.mcp_manager = McpManager(self.cwd)
+            self.mcp_manager.ensure_current()
             # Relative paths are now in a different project; drop any armed
             # read-before-edit state so the gate cannot be bypassed by name.
             READ_STATE.clear()
@@ -920,6 +937,8 @@ class AgentSession:
                                     chat_id or self.active_chat_id
                                     or "default"),
                     label=label)
+            if "mcp_manager" in params:
+                kwargs["mcp_manager"] = self.mcp_manager
             answer = run_agent(self.messages, self.ask_user, **kwargs)
         except AgentStopped:
             answer = "[stopped: قطع شد]"
@@ -1207,6 +1226,7 @@ class AgentSession:
             if self.closed:
                 return
             self.closed = True
+            self.mcp_manager.close()
             for entry in self._pending.values():
                 if not entry.get("resolved"):
                     entry["decision"] = "no"

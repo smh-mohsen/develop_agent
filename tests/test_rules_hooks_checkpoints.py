@@ -464,7 +464,8 @@ def test_web_project_settings_get_save_and_validation(tmp_path, monkeypatch):
             "hooks": {"pre_tool": [{"matcher": "run_bash",
                                      "command": "python check.py",
                                      "timeout_s": 5}],
-                      "post_tool": []}}}
+                      "post_tool": []},
+            "mcpServers": {}}}
         status, data = _request(server, "POST", "/api/project-settings",
                                 payload)
         assert status == 200 and data["ok"] is True
@@ -601,7 +602,8 @@ def test_cli_repl_checkpoints_and_rollback_commands(
     target.write_text("before\n", encoding="utf-8")
 
     def fake_run_agent(messages, ask_user, on_event=None, on_text=None,
-                       usage_out=None, checkpoint_manager=None):
+                       usage_out=None, checkpoint_manager=None,
+                       mcp_manager=None):
         assert checkpoint_manager is not None
         if checkpoint_manager.snapshot_before(str(target)):
             on_event("checkpoint",

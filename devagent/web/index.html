@@ -240,7 +240,7 @@
             <li><code>/compact</code><span>خلاصه‌کردن پیام‌های قدیمی و آزادکردن زمینه</span></li>
             <li><code>/new</code><span>شروع یک گفتگوی تازه</span></li>
             <li><code>/clear</code><span>پاک‌کردن گفتگوی فعال</span></li>
-            <li><code>/settings</code><span>تغییر آدرس سرویس، مدل، کلید API، قوانین مجوز و قلاب‌های پروژه</span></li>
+            <li><code>/settings</code><span>تغییر آدرس سرویس، مدل، کلید API، قوانین، قلاب‌ها و سرورهای MCP</span></li>
             <li><code>/checkpoints</code><span>نمایش نقطه‌های بازگشت این گفتگو در پنل کناری</span></li>
             <li><code>/help</code><span>بازکردن همین راهنما</span></li>
             <li><code>/exit</code><span>راهنمای بستن Web UI</span></li>
@@ -300,11 +300,11 @@
         <div class="settings-error" id="settingsError" role="alert" hidden></div>
 
         <section class="project-settings" aria-labelledby="projectSettingsTitle">
-          <h3 id="projectSettingsTitle">قوانین مجوز و قلاب‌های پروژه</h3>
+          <h3 id="projectSettingsTitle">قوانین مجوز، قلاب‌ها و سرورهای MCP پروژه</h3>
           <p class="settings-intro">این بخش در فایل <code dir="ltr">.devagent/settings.json</code> داخل همین پروژه ذخیره می‌شود و در ترمینال (CLI) هم همان اعمال می‌شود؛ نیازی به ویرایش دستی فایل نیست. <span id="projectSettingsStatus"></span></p>
 
           <h4>قوانین مجوز</h4>
-          <p class="settings-intro">هر قانون یک اثر دارد: <b>اجازه</b>، <b>بپرس</b> یا <b>رد کن</b>. الگو نمونه: <code dir="ltr">Bash(npm test:*)</code>، <code dir="ltr">Bash(git status)</code>، <code dir="ltr">Edit(src/**)</code>، <code dir="ltr">Read(.env)</code>. «رد کن» بر «اجازه» و «بپرس» بر «همیشه اجازه بده» مقدم است. قانون «اجازه» هرگز فایل حساس (مثل <code dir="ltr">.env</code>) یا بیرون پروژه را بی‌پرسش آزاد نمی‌کند و دستورهای خطرناک و اسرار بیرون پروژه همیشه رد می‌شوند.</p>
+          <p class="settings-intro">هر قانون یک اثر دارد: <b>اجازه</b>، <b>بپرس</b> یا <b>رد کن</b>. الگو نمونه: <code dir="ltr">Bash(npm test:*)</code>، <code dir="ltr">Bash(git status)</code>، <code dir="ltr">Edit(src/**)</code>، <code dir="ltr">Read(.env)</code>، <code dir="ltr">mcp__files__*</code>. «رد کن» بر «اجازه» و «بپرس» بر «همیشه اجازه بده» مقدم است. قانون «اجازه» هرگز فایل حساس (مثل <code dir="ltr">.env</code>) یا بیرون پروژه را بی‌پرسش آزاد نمی‌کند و دستورهای خطرناک و اسرار بیرون پروژه همیشه رد می‌شوند.</p>
           <div class="rule-list" id="ruleList"></div>
           <button class="btn btn-ghost btn-sm" id="addRuleBtn" type="button">+ افزودن قانون</button>
 
@@ -318,9 +318,14 @@
           <div class="hook-list" id="postHookList"></div>
           <button class="btn btn-ghost btn-sm" id="addPostHookBtn" type="button">+ افزودن قلاب پس از ابزار</button>
 
+          <h4>سرورهای MCP</h4>
+          <p class="settings-intro">سرور ابزار بیرونی: یا دستور محلی (stdio) مثل <code dir="ltr">npx -y @modelcontextprotocol/server-filesystem .</code> یا آدرس HTTP. ابزارهایش با نام <code dir="ltr">mcp__&lt;server&gt;__&lt;tool&gt;</code> به مدل می‌رسند و پیش از هر فراخوانی مجوز می‌خواهند، مگر قانون «اجازه» برایشان بگذارید؛ در حالت برنامه‌ریز و بازبینی در دسترس نیستند. آرگومان‌ها هر کدام در یک خط و متغیرها/هدرها به‌صورت <code dir="ltr">KEY=value</code> در هر خط؛ مقدار می‌تواند <code dir="ltr">${VAR}</code> باشد تا راز در فایل نوشته نشود. کلید API خود برنامه به سرور stdio داده نمی‌شود، مگر صریحاً در متغیرهایش بگذارید. پس از ذخیره، اتصال همان‌جا آزموده و وضعیتش زیر هر سرور دیده می‌شود.</p>
+          <div class="mcp-list" id="mcpList"></div>
+          <button class="btn btn-ghost btn-sm" id="addMcpBtn" type="button">+ افزودن سرور MCP</button>
+
           <div class="settings-error" id="projectSettingsError" role="alert" hidden></div>
           <div class="project-settings-actions">
-            <button class="btn btn-settings-save" id="saveProjectSettingsBtn" type="button">ذخیرهٔ قوانین و قلاب‌ها</button>
+            <button class="btn btn-settings-save" id="saveProjectSettingsBtn" type="button">ذخیرهٔ تنظیمات پروژه</button>
           </div>
         </section>
       </div>

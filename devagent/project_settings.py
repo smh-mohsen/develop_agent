@@ -19,6 +19,12 @@ Web UI (which edits it from its settings page, so hand-editing is optional):
            "timeout_s": 10}
         ],
         "post_tool": []
+      },
+      "mcpServers": {
+        "files": {"command": "npx",
+                  "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]},
+        "remote": {"url": "https://example.com/mcp",
+                   "headers": {"Authorization": "Bearer ${REMOTE_TOKEN}"}}
       }
     }
 
@@ -36,6 +42,15 @@ call.  The hook receives a JSON context on stdin and an environment scrubbed
 of API keys and other secrets.  A ``pre_tool`` hook that exits nonzero
 blocks the tool; ``post_tool`` output is appended to the tool result the
 model sees.
+
+``mcpServers`` configures external MCP tool servers (see mcp.py): a stdio
+server has ``command``/``args``/``env``, a streamable-HTTP server has
+``url``/``headers``; both accept ``timeout_s`` (per call),
+``startup_timeout_s`` and ``disabled``.  Their tools reach the model as
+``mcp__<server>__<tool>`` and permission rules may name them directly or
+with a glob (``mcp__files__*``), optionally with an argument glob in
+parentheses matched against the JSON arguments.  MCP tools ask by
+default; an ``allow`` rule is the explicit way to free one.
 """
 
 import fnmatch
@@ -45,6 +60,7 @@ import re
 import signal
 import subprocess
 import tempfile
+from urllib.parse import urlparse
 
 SETTINGS_DIR = ".devagent"
 SETTINGS_FILE = "settings.json"
@@ -58,6 +74,17 @@ MAX_MATCHER_CHARS = 200
 DEFAULT_HOOK_TIMEOUT_S = 10
 MAX_HOOK_TIMEOUT_S = 120
 MAX_HOOK_OUTPUT_CHARS = 4000
+MAX_MCP_SERVERS = 20
+MAX_MCP_ARGS = 50
+MAX_MCP_ENV = 50
+DEFAULT_MCP_TIMEOUT_S = 60
+MAX_MCP_TIMEOUT_S = 600
+DEFAULT_MCP_STARTUP_TIMEOUT_S = 10
+MAX_MCP_STARTUP_TIMEOUT_S = 60
+# Server names become part of mcp__<server>__<tool>; "__" inside the name
+# would make that ambiguous, so it is not allowed.
+MCP_SERVER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 # Display name (and lowercase aliases) -> internal tool name.
 TOOL_ALIASES = {
@@ -85,7 +112,8 @@ class ProjectSettingsError(ValueError):
 
 def empty_settings():
     return {"permissions": {"rules": []},
-            "hooks": {"pre_tool": [], "post_tool": []}}
+            "hooks": {"pre_tool": [], "post_tool": []},
+            "mcpServers": {}}
 
 
 def settings_path(project_dir):
@@ -109,14 +137,21 @@ def parse_rule_pattern(pattern):
         raise ValueError("الگوی قانون نمی‌تواند خالی باشد.")
     if len(text) > MAX_PATTERN_CHARS:
         raise ValueError("الگوی قانون خیلی طولانی است.")
-    match = re.fullmatch(r"([A-Za-z_]+)(?:\((.*)\))?", text, re.DOTALL)
+    match = re.fullmatch(r"([A-Za-z0-9_*]+)(?:\((.*)\))?", text, re.DOTALL)
     if not match:
         raise ValueError(f"الگوی قانون معتبر نیست: {pattern}")
-    tool = TOOL_ALIASES.get(match.group(1).lower())
-    if tool is None:
-        raise ValueError(
-            f"ابزار ناشناخته در قانون: {match.group(1)} "
-            "(Bash, Edit, Write, Read, Glob, Grep)")
+    raw_tool = match.group(1)
+    if raw_tool.startswith("mcp__"):
+        # MCP tool name or glob, e.g. mcp__files__read_file, mcp__files__*.
+        if not re.fullmatch(r"mcp__[A-Za-z0-9_*][A-Za-z0-9_*-]*", raw_tool):
+            raise ValueError(f"الگوی ابزار MCP معتبر نیست: {pattern}")
+        tool = raw_tool
+    else:
+        tool = TOOL_ALIASES.get(raw_tool.lower())
+        if tool is None:
+            raise ValueError(
+                f"ابزار ناشناخته در قانون: {raw_tool} "
+                "(Bash, Edit, Write, Read, Glob, Grep, mcp__<server>__<tool>)")
     inner = match.group(2)
     if inner is not None:
         inner = inner.strip()
@@ -198,11 +233,19 @@ def rule_matches(rule, tool, args, project_dir="."):
         rule_tool, inner = parse_rule_pattern(rule.get("pattern", ""))
     except (ValueError, AttributeError):
         return False
+    args = args if isinstance(args, dict) else {}
+    if rule_tool.startswith("mcp__"):
+        if not fnmatch.fnmatchcase(str(tool), rule_tool):
+            return False
+        if inner is None:
+            return True
+        # Argument glob against the compact JSON arguments.
+        return fnmatch.fnmatchcase(
+            json.dumps(args, ensure_ascii=False, sort_keys=True), inner)
     if rule_tool != tool:
         return False
     if inner is None:
         return True
-    args = args if isinstance(args, dict) else {}
     if tool == "run_bash":
         return _command_pattern_matches(inner, args.get("command", ""))
     if tool in FILE_TOOLS:
@@ -271,6 +314,114 @@ def _validate_hook(raw, event, index):
             "timeout_s": int(timeout)}
 
 
+def _validate_str_map(raw, label, key_pattern=None):
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or len(raw) > MAX_MCP_ENV:
+        raise ValueError(f"{label} باید یک شیء با حداکثر {MAX_MCP_ENV} "
+                         "مقدار باشد.")
+    out = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not key.strip() \
+                or (key_pattern and not key_pattern.match(key)):
+            raise ValueError(f"کلید نامعتبر در {label}: {key}")
+        if not isinstance(value, str) or len(value) > 4000:
+            raise ValueError(f"مقدار {key} در {label} باید متن باشد.")
+        out[key] = value
+    return out
+
+
+def _validate_mcp_timeout(raw, key, default, maximum, name):
+    value = raw.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or int(value) != value or not (1 <= int(value) <= maximum):
+        raise ValueError(
+            f"{key} سرور MCP «{name}» باید عددی بین ۱ تا {maximum} "
+            "ثانیه باشد.")
+    return int(value)
+
+
+def _validate_mcp_server(name, raw):
+    if not isinstance(name, str) or not MCP_SERVER_NAME.match(name) \
+            or "__" in name:
+        raise ValueError(
+            f"نام سرور MCP معتبر نیست: {name} "
+            "(حروف، رقم، - و _؛ بدون __)")
+    if not isinstance(raw, dict):
+        raise ValueError(f"تنظیمات سرور MCP «{name}» باید یک شیء باشد.")
+    unknown = set(raw) - {"command", "args", "env", "url", "headers",
+                          "timeout_s", "startup_timeout_s", "disabled"}
+    if unknown:
+        raise ValueError(f"سرور MCP «{name}» کلید ناشناخته دارد: "
+                         + ", ".join(sorted(unknown)))
+    command, url = raw.get("command"), raw.get("url")
+    if bool(command) == bool(url):
+        raise ValueError(
+            f"سرور MCP «{name}» باید دقیقاً یکی از command (stdio) یا "
+            "url (HTTP) را داشته باشد.")
+    disabled = raw.get("disabled", False)
+    if not isinstance(disabled, bool):
+        raise ValueError(f"disabled سرور MCP «{name}» باید true یا "
+                         "false باشد.")
+    server = {
+        "timeout_s": _validate_mcp_timeout(
+            raw, "timeout_s", DEFAULT_MCP_TIMEOUT_S, MAX_MCP_TIMEOUT_S, name),
+        "startup_timeout_s": _validate_mcp_timeout(
+            raw, "startup_timeout_s", DEFAULT_MCP_STARTUP_TIMEOUT_S,
+            MAX_MCP_STARTUP_TIMEOUT_S, name),
+        "disabled": disabled,
+    }
+    if command:
+        if not isinstance(command, str) or not command.strip() \
+                or len(command) > 500:
+            raise ValueError(f"command سرور MCP «{name}» معتبر نیست.")
+        if raw.get("headers"):
+            raise ValueError(f"سرور stdio «{name}» headers ندارد؛ "
+                             "از env استفاده کنید.")
+        args = raw.get("args") or []
+        if not isinstance(args, list) or len(args) > MAX_MCP_ARGS \
+                or any(not isinstance(a, str) or len(a) > 2000
+                       for a in args):
+            raise ValueError(f"args سرور MCP «{name}» باید فهرستی از "
+                             f"حداکثر {MAX_MCP_ARGS} متن باشد.")
+        server.update({
+            "command": command.strip(),
+            "args": list(args),
+            "env": _validate_str_map(raw.get("env"),
+                                     f"env سرور MCP «{name}»", _ENV_NAME),
+        })
+    else:
+        if not isinstance(url, str) or len(url) > 2000:
+            raise ValueError(f"url سرور MCP «{name}» معتبر نیست.")
+        parsed = urlparse(url.strip())
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError(f"url سرور MCP «{name}» باید http یا https "
+                             "باشد.")
+        if parsed.username or parsed.password:
+            raise ValueError(
+                f"url سرور MCP «{name}» نباید نام کاربری/رمز داشته "
+                "باشد؛ از headers استفاده کنید.")
+        if raw.get("args") or raw.get("env"):
+            raise ValueError(f"سرور HTTP «{name}» args/env ندارد؛ "
+                             "از headers استفاده کنید.")
+        server.update({
+            "url": url.strip(),
+            "headers": _validate_str_map(raw.get("headers"),
+                                         f"headers سرور MCP «{name}»"),
+        })
+    return server
+
+
+def validate_mcp_servers(raw):
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or len(raw) > MAX_MCP_SERVERS:
+        raise ValueError(f"mcpServers باید یک شیء با حداکثر "
+                         f"{MAX_MCP_SERVERS} سرور باشد.")
+    return {name: _validate_mcp_server(name, cfg)
+            for name, cfg in raw.items()}
+
+
 def validate_settings(data):
     """Normalise a settings dict or raise ValueError (Persian message).
 
@@ -281,7 +432,7 @@ def validate_settings(data):
         return empty_settings()
     if not isinstance(data, dict):
         raise ValueError("تنظیمات پروژه باید یک شیء JSON باشد.")
-    unknown = set(data) - {"permissions", "hooks", "rules"}
+    unknown = set(data) - {"permissions", "hooks", "rules", "mcpServers"}
     if unknown:
         raise ValueError("کلید ناشناخته در تنظیمات پروژه: "
                          + ", ".join(sorted(unknown)))
@@ -315,7 +466,8 @@ def validate_settings(data):
                 f"{MAX_HOOKS_PER_EVENT} قلاب داشته باشد.")
         hooks[event] = [_validate_hook(h, event, i)
                         for i, h in enumerate(raw_hooks)]
-    return {"permissions": {"rules": rules}, "hooks": hooks}
+    return {"permissions": {"rules": rules}, "hooks": hooks,
+            "mcpServers": validate_mcp_servers(data.get("mcpServers"))}
 
 
 def load_settings(project_dir):
@@ -378,6 +530,13 @@ def hooks_of(settings, event):
     if not isinstance(settings, dict):
         return []
     return (settings.get("hooks") or {}).get(event) or []
+
+
+def mcp_servers_of(settings):
+    if not isinstance(settings, dict):
+        return {}
+    servers = settings.get("mcpServers")
+    return servers if isinstance(servers, dict) else {}
 
 
 # ----------------------------------------------------------------------

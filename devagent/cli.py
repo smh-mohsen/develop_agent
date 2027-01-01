@@ -1,12 +1,14 @@
 """Interactive REPL and one-shot CLI for devagent (Weeks 5 + 6 assembled)."""
 
 import argparse
+import atexit
 import os
 import sys
 import time
 import uuid
 
 from . import __version__, llm, webstore
+from .mcp import McpManager
 from .checkpoints import CheckpointManager, CheckpointStore
 from .agent import ALLOWLIST, AgentStopped, run_agent
 from .usage import add_usage, empty_usage, format_usage
@@ -26,6 +28,8 @@ HELP = """Commands:
   /resume [ID]  resume a saved session (latest if no ID)
   /checkpoints  list this session's file checkpoints (newest first)
   /rollback [N|ID]  restore a checkpoint (default: newest; N = list number)
+  /mcp       list MCP servers from .devagent/settings.json and their tools
+  /mcp reload  reconnect MCP servers (after editing the settings file)
   /help      show this help
   /exit      quit
 
@@ -34,7 +38,10 @@ grep_search) run automatically; writes and shell commands ask first, and
 dangerous shell commands (rm -rf /, force push, curl | sh, ...) are denied.
 Project rules/hooks in .devagent/settings.json apply here too. Before the
 first write/edit of each turn a checkpoint snapshots the affected files;
-shell changes are not snapshotted."""
+shell changes are not snapshotted. MCP servers configured in the same
+file (mcpServers) connect at startup; their tools appear as
+mcp__<server>__<tool> and ask before every call unless a project rule
+allows them."""
 
 
 def _reconfigure_stdout():
@@ -102,6 +109,24 @@ def _rollback(store, selector):
         print(f"  error: {item['path']} — {item['error']}")
     print("note: shell (run_bash) changes are not snapshotted or undone.")
     return not report["errors"]
+
+
+def _print_mcp(manager):
+    status = manager.status()
+    if not status:
+        print("no MCP servers configured "
+              "(add \"mcpServers\" to .devagent/settings.json)")
+        return
+    for server in status:
+        line = (f"{server['name']} [{server['transport']}] "
+                f"{server['status']}")
+        if server["status"] == "connected":
+            line += f" — {server['tool_count']} tool(s)"
+        print(line)
+        if server.get("error"):
+            print(f"   error: {server['error']}")
+        for tool in server["tools"]:
+            print(f"   {tool}")
 
 
 def _compact_now(messages):
@@ -201,6 +226,20 @@ def main(argv=None):
               file=sys.stderr)
         return 2
 
+    # MCP servers connect at session start; a broken one is reported and
+    # skipped, never fatal. atexit guarantees subprocess cleanup on every
+    # return path (one-shot, REPL exit, errors).
+    mcp_manager = McpManager(os.getcwd())
+    atexit.register(mcp_manager.close)
+    mcp_status = mcp_manager.ensure_current()
+    for server in mcp_status:
+        if server["status"] == "connected":
+            print(f"mcp: {server['name']} connected "
+                  f"({server['tool_count']} tool(s))")
+        elif server["status"] == "error":
+            print(f"mcp: {server['name']} failed: {server['error']}",
+                  file=sys.stderr)
+
     messages = [{"role": "system", "content": build_system_prompt()}]
     session = {"id": uuid.uuid4().hex[:8], "title": "",
                "created_at": time.time(), "updated_at": time.time(),
@@ -281,7 +320,8 @@ def main(argv=None):
         try:
             answer = run_agent(messages, ask_user, on_event=on_event,
                                on_text=on_text, usage_out=turn_usage,
-                               checkpoint_manager=checkpoint_manager)
+                               checkpoint_manager=checkpoint_manager,
+                               mcp_manager=mcp_manager)
         except (KeyboardInterrupt, AgentStopped):
             print("\n[interrupted]")
             add_usage(session_usage, turn_usage)
@@ -384,6 +424,14 @@ def main(argv=None):
         if text == "/rollback" or text.startswith("/rollback "):
             _rollback(CheckpointStore(state_dir, os.getcwd(), session["id"]),
                       text[len("/rollback"):].strip())
+            continue
+        if text == "/mcp" or text.startswith("/mcp "):
+            if text[len("/mcp"):].strip() == "reload":
+                mcp_manager.ensure_current(force=True)
+                print("mcp servers reconnected")
+            else:
+                mcp_manager.ensure_current()
+            _print_mcp(mcp_manager)
             continue
         if text.startswith("/"):
             print(f"unknown command: {text} — type /help")
