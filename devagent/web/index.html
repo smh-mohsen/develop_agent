@@ -184,16 +184,6 @@
     </main>
 
     <aside class="sidebar sidebar-left" id="filesSidebar" aria-label="پنل فایل‌های تغییرکرده و فرایندهای پس‌زمینه">
-      <div class="left-tabs" role="tablist" aria-label="بخش‌های پنل چپ">
-        <button class="left-tab is-active" id="leftTabFiles" type="button" role="tab" aria-selected="true" aria-controls="leftPanelFiles" data-left-tab="files">
-          <span>فایل‌های تغییرکرده</span>
-          <span class="left-tab-badge" id="filesTabBadge" hidden>۰</span>
-        </button>
-        <button class="left-tab" id="leftTabBackground" type="button" role="tab" aria-selected="false" aria-controls="leftPanelBackground" data-left-tab="background">
-          <span>فرایندهای پس‌زمینه</span>
-          <span class="left-tab-badge left-tab-badge-bg" id="backgroundTabBadge" hidden>۰</span>
-        </button>
-      </div>
       <div class="side-scroll">
         <section class="side-section" id="leftPanelFiles" role="tabpanel" aria-labelledby="leftTabFiles">
           <div class="side-label-row">
@@ -216,11 +206,16 @@
       </div>
     </aside>
 
-    <button class="sidebar-strip sidebar-strip-left" id="toggleLeftSidebarBtn" type="button" aria-label="جمع‌کردن پنل چپ" aria-controls="filesSidebar" aria-expanded="true" title="فایل‌های تغییرکرده و فرایندهای پس‌زمینه">
-      <span class="sidebar-strip-title">فایل‌های تغییرکرده</span>
-      <span class="sidebar-strip-badge bg-strip-badge" id="backgroundSidebarBadge" hidden title="فرایند پس‌زمینه در حال اجرا">۰</span>
-      <span class="sidebar-strip-badge" id="filesSidebarBadge" hidden>۰</span>
-    </button>
+    <div class="left-edge-tabs" role="tablist" aria-label="بخش‌های پنل چپ">
+      <button class="left-edge-tab is-active" id="leftTabFiles" type="button" role="tab" aria-selected="true" aria-expanded="true" aria-controls="leftPanelFiles" data-left-tab="files" title="فایل‌های تغییرکرده">
+        <span class="sidebar-strip-title">فایل‌های تغییرکرده</span>
+        <span class="sidebar-strip-badge" id="filesTabBadge" hidden>۰</span>
+      </button>
+      <button class="left-edge-tab left-edge-tab-bg" id="leftTabBackground" type="button" role="tab" aria-selected="false" aria-expanded="false" aria-controls="leftPanelBackground" data-left-tab="background" title="فرایندهای پس‌زمینه">
+        <span class="sidebar-strip-title">فرایندهای پس‌زمینه</span>
+        <span class="sidebar-strip-badge bg-strip-badge" id="backgroundTabBadge" hidden>۰</span>
+      </button>
+    </div>
   </div>
 
   <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>

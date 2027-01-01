@@ -12,10 +12,7 @@
     sidebar: $("sidebar"),
     sidebarScrim: $("sidebarScrim"),
     toggleRightSidebarBtn: $("toggleRightSidebarBtn"),
-    toggleLeftSidebarBtn: $("toggleLeftSidebarBtn"),
     filesSidebar: $("filesSidebar"),
-    filesSidebarBadge: $("filesSidebarBadge"),
-    backgroundSidebarBadge: $("backgroundSidebarBadge"),
     leftTabFiles: $("leftTabFiles"),
     leftTabBackground: $("leftTabBackground"),
     filesTabBadge: $("filesTabBadge"),
@@ -1252,17 +1249,12 @@
 
   function updateFilesBadge() {
     const count = state.unseenCheckpointCount || 0;
-    if (els.filesSidebarBadge) {
-      els.filesSidebarBadge.hidden = count <= 0 || leftSidebarVisible();
-      els.filesSidebarBadge.textContent = faNum(count);
-    }
     if (els.filesTabBadge) {
       els.filesTabBadge.hidden = count <= 0;
       els.filesTabBadge.textContent = faNum(count);
     }
-    if (els.toggleLeftSidebarBtn) {
-      els.toggleLeftSidebarBtn.classList.toggle(
-        "has-badge", count > 0 && !leftSidebarVisible());
+    if (els.leftTabFiles) {
+      els.leftTabFiles.classList.toggle("has-badge", count > 0);
     }
   }
 
@@ -1390,28 +1382,20 @@
       els.backgroundTabBadge.title = running
         ? `${faNum(running)} فرایند پس‌زمینه در حال اجرا` : "";
     }
-    if (els.backgroundSidebarBadge) {
-      els.backgroundSidebarBadge.hidden = running <= 0 || visible;
-      els.backgroundSidebarBadge.textContent = faNum(running);
-      els.backgroundSidebarBadge.title = running
-        ? `${faNum(running)} فرایند پس‌زمینه در حال اجرا` : "";
-      els.backgroundSidebarBadge.setAttribute("aria-label",
-        els.backgroundSidebarBadge.title);
-    }
-    if (els.toggleLeftSidebarBtn) {
-      els.toggleLeftSidebarBtn.classList.toggle(
-        "has-running-bg", running > 0 && !visible);
-      els.toggleLeftSidebarBtn.title = running > 0 && !visible
-        ? `پنل چپ · ${faNum(running)} فرایند پس‌زمینه در حال اجرا`
-        : "فایل‌های تغییرکرده و فرایندهای پس‌زمینه";
+    if (els.leftTabBackground) {
+      els.leftTabBackground.classList.toggle(
+        "has-running-bg", running > 0);
+      els.leftTabBackground.title = running > 0
+        ? `فرایندهای پس‌زمینه · ${faNum(running)} در حال اجرا`
+        : "فرایندهای پس‌زمینه";
       if (pulse && running > 0 && !visible) {
-        els.toggleLeftSidebarBtn.classList.remove("bg-badge-pulse");
+        els.leftTabBackground.classList.remove("bg-badge-pulse");
         // Restart the animation even if a previous pulse just ran.
-        void els.toggleLeftSidebarBtn.offsetWidth;
-        els.toggleLeftSidebarBtn.classList.add("bg-badge-pulse");
+        void els.leftTabBackground.offsetWidth;
+        els.leftTabBackground.classList.add("bg-badge-pulse");
         if (bgBadgePulseTimer) window.clearTimeout(bgBadgePulseTimer);
         bgBadgePulseTimer = window.setTimeout(() => {
-          els.toggleLeftSidebarBtn.classList.remove("bg-badge-pulse");
+          els.leftTabBackground.classList.remove("bg-badge-pulse");
         }, 2600);
       }
     }
@@ -3093,8 +3077,8 @@
     } catch (_) { /* ignore */ }
   }
 
-  // Left sidebar tabs: changed files and background processes, each
-  // its own pill; the selected tab persists across reloads.
+  // Left edge tabs (outside the sidebar, stacked vertically on the
+  // edge): changed files and background processes; selected persists.
   function selectLeftTab(tab) {
     sidebarState.leftTab = tab === "background" ? "background" : "files";
     const files = sidebarState.leftTab === "files";
@@ -3126,10 +3110,10 @@
       els.toggleRightSidebarBtn.setAttribute("aria-label",
         sidebarState.right ? "جمع‌کردن پنل تاریخچهٔ گفتگوها" : "بازکردن پنل تاریخچهٔ گفتگوها");
     }
-    if (els.toggleLeftSidebarBtn) {
-      els.toggleLeftSidebarBtn.setAttribute("aria-expanded",
+    if (els.leftTabBackground) {
+      els.leftTabBackground.setAttribute("aria-expanded",
         sidebarState.left ? "true" : "false");
-      els.toggleLeftSidebarBtn.setAttribute("aria-label",
+      els.leftTabBackground.setAttribute("aria-label",
         sidebarState.left
           ? "جمع‌کردن پنل فایل‌های تغییرکرده"
           : "بازکردن پنل فایل‌های تغییرکرده");
@@ -3356,8 +3340,8 @@
       els.toggleRightSidebarBtn.addEventListener("click",
         () => toggleSidebar("right"));
     }
-    if (els.toggleLeftSidebarBtn) {
-      els.toggleLeftSidebarBtn.addEventListener("click",
+    if (els.leftTabBackground) {
+      els.leftTabBackground.addEventListener("click",
         () => toggleSidebar("left"));
     }
     document.querySelectorAll("[data-left-tab]").forEach((btn) => {

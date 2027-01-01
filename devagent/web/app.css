@@ -3698,7 +3698,7 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
 }
 .sidebar-strip:hover { color: #f4f5ff; }
 .sidebar-strip-right { margin-inline-start: 6px; }
-.sidebar-strip-left { margin-inline-end: 6px; }
+
 .sidebar-strip-title {
   writing-mode: vertical-rl;
   font-size: 0.74rem;
@@ -3788,14 +3788,14 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
   background: var(--emerald, #0f9d76);
   box-shadow: 0 6px 16px -6px rgba(15, 157, 118, 0.95);
 }
-.sidebar-strip-left.has-running-bg {
+.left-edge-tab-bg.has-running-bg {
   border-color: color-mix(in srgb, var(--emerald, #0f9d76) 55%, rgba(255,255,255,0.12));
   color: #d9fff2;
 }
-.sidebar-strip-left.bg-badge-pulse .bg-strip-badge {
+.left-edge-tab-bg.bg-badge-pulse .bg-strip-badge {
   animation: bg-badge-pulse 0.65s ease-in-out 4;
 }
-.sidebar-strip-left.bg-badge-pulse {
+.left-edge-tab-bg.bg-badge-pulse {
   animation: bg-strip-pulse 0.65s ease-in-out 4;
 }
 @keyframes bg-badge-pulse {
@@ -3808,7 +3808,7 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sidebar-strip-left.bg-badge-pulse,
-  .sidebar-strip-left.bg-badge-pulse .bg-strip-badge { animation: none; }
+  .left-edge-tab-bg.bg-badge-pulse .bg-strip-badge { animation: none; }
 }
 
 /* Toast with an action (e.g. open the background panel). */
@@ -3828,61 +3828,51 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
 }
 .toast-action:hover { background: rgba(255, 255, 255, 0.26); }
 
-/* Left sidebar tabs: rounded pill rectangles side by side. */
-.left-tabs {
+/* Left edge tabs: two vertical pills stacked outside the sidebar,
+   protruding from the left edge; click opens that panel, click the
+   active one again collapses. */
+.left-edge-tabs {
+  position: relative;
+  z-index: 21;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin-top: 96px;
+  margin-inline-end: 6px;
   display: flex;
-  gap: 8px;
-  padding: 18px 18px 4px;
+  flex-direction: column;
+  gap: 10px;
 }
-.left-tab {
-  flex: 1 1 0;
-  display: inline-flex;
+.left-edge-tab {
+  width: 36px;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 9px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  gap: 10px;
+  padding: 16px 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--forest-muted);
-  font: inherit;
-  font-size: 0.74rem;
-  font-weight: 700;
-  white-space: nowrap;
   cursor: pointer;
+  color: var(--forest-muted);
+  background:
+    radial-gradient(circle at 50% 0%, rgba(139, 123, 255, 0.22), transparent 55%),
+    var(--surface-2);
+  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+  font: inherit;
   transition: color 0.18s ease, background 0.18s ease, border-color 0.18s ease;
 }
-.left-tab:hover { color: #f4f5ff; }
-.left-tab.is-active {
+.left-edge-tab:hover { color: #f4f5ff; }
+.left-edge-tab.is-active {
   color: #fff;
   border-color: rgba(139, 123, 255, 0.65);
   background:
-    radial-gradient(circle at 50% 0%, rgba(139, 123, 255, 0.35), transparent 70%),
-    rgba(109, 92, 255, 0.22);
+    radial-gradient(circle at 50% 0%, rgba(139, 123, 255, 0.4), transparent 70%),
+    rgba(109, 92, 255, 0.28);
   box-shadow: 0 8px 20px -12px rgba(109, 92, 255, 0.9);
 }
-.left-tab-badge {
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  display: grid;
-  place-items: center;
-  border-radius: 999px;
-  background: var(--accent, #6d5cff);
-  color: #fff;
-  font-size: 0.68rem;
-  font-weight: 800;
-  animation: strip-badge-pop 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.4);
-}
-.left-tab-badge[hidden] { display: none; }
-.left-tab-badge-bg {
-  background: var(--emerald, #0f9d76);
-  box-shadow: 0 6px 16px -6px rgba(15, 157, 118, 0.95);
-}
-.sidebar-left .side-scroll { padding-top: 8px; }
+.sidebar-left .side-scroll { padding-top: 22px; }
 .sidebar-left .side-section[hidden] { display: none; }
 .sidebar-left .side-section-bg { flex: 1; }
 .sidebar-left .bg-list { max-height: none; flex: 1; }
 @media (prefers-reduced-motion: reduce) {
-  .left-tab-badge { animation: none; }
+  .left-edge-tab .sidebar-strip-badge { animation: none; }
 }
