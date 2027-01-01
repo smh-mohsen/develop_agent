@@ -7,7 +7,7 @@ import sys
 import time
 import uuid
 
-from . import __version__, llm, webstore
+from . import __version__, llm, prompt_templates, webstore
 from .mcp import McpManager
 from .tools.background import MANAGER as BG_MANAGER
 from .checkpoints import CheckpointManager, CheckpointStore
@@ -37,6 +37,7 @@ HELP = """Commands:
   /bg output ID  show a background process's recent output
   /bg stop ID    stop a background process
   /memory    show instruction files and memory notes
+  /prompts   list prompt templates; /prompts ID fills one into the next line
   /help      show this help
   /exit      quit
 
@@ -150,6 +151,38 @@ def _print_providers(settings):
         print(f"{mark} {provider['name']}  {provider['model']} via "
               f"{provider['base_url']} ({key})")
     print("switch with /provider NAME")
+
+
+def _all_prompt_templates(state_dir):
+    saved = webstore.load_settings(state_dir)
+    return (prompt_templates.builtin_templates()
+            + list(saved.get("prompt_templates") or []))
+
+
+def _print_prompt_templates(state_dir):
+    for template in _all_prompt_templates(state_dir):
+        kind = "builtin" if template.get("builtin") else "yours"
+        print(f"{template['id']}  [{kind}]  {template['title']} — "
+              f"{template['description']}")
+    print("fill one with /prompts ID; it lands in the next input line, "
+          "editable before you send it.")
+
+
+def _fill_prompt_template(state_dir, selector, input_fn=input):
+    """Ask for the template's fields; return filled text or None."""
+    templates = _all_prompt_templates(state_dir)
+    template = next((t for t in templates if t["id"] == selector), None) \
+        or next((t for t in templates
+                 if t["title"].lower() == selector.lower()), None)
+    if template is None:
+        print(f"no such prompt template: {selector} — /prompts lists them")
+        return None
+    values = {}
+    for field in template["fields"]:
+        suffix = "" if field.get("required", True) else " (optional)"
+        values[field["key"]] = input_fn(
+            f"{field['label']}{suffix}: ").strip()
+    return prompt_templates.fill_template(template["body"], values)
 
 
 def _compact_now(messages):
@@ -398,9 +431,24 @@ def main(argv=None):
           f"context window: {CONTEXT_WINDOW:,} tok (auto-compact at {COMPACT_AT:,})")
     print("read-only tools auto-run; edits and shell commands ask first.")
 
+    pending_prefill = [""]
     while True:
         try:
-            text = input("\n› ").strip()
+            if pending_prefill[0]:
+                try:
+                    import readline
+                    readline.set_pre_input_hook(
+                        lambda: readline.insert_text(pending_prefill[0]))
+                    try:
+                        text = input("\n› ").strip()
+                    finally:
+                        readline.set_pre_input_hook(None)
+                except ImportError:
+                    print(pending_prefill[0])
+                    text = input("\n› ").strip()
+                pending_prefill[0] = ""
+            else:
+                text = input("\n› ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             break
@@ -513,6 +561,17 @@ def main(argv=None):
                     print(f"  - {note}")
             else:
                 print("  (none)")
+            continue
+        if text == "/prompts" or text.startswith("/prompts "):
+            selector = text[len("/prompts"):].strip()
+            if not selector:
+                _print_prompt_templates(state_dir)
+            else:
+                filled = _fill_prompt_template(state_dir, selector)
+                if filled:
+                    pending_prefill[0] = filled
+                    print("template filled — edit it in the next line, "
+                          "then press Enter to send.")
             continue
         if text.startswith("/"):
             print(f"unknown command: {text} — type /help")

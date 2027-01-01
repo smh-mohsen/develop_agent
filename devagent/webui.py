@@ -23,7 +23,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, llm, project_settings, webstore
+from . import __version__, llm, project_settings, prompt_templates, webstore
 from .checkpoints import CheckpointManager, CheckpointStore
 from .mcp import McpManager
 from .agent import ALLOWLIST, AgentStopped, clear_allowlist, run_agent
@@ -285,6 +285,7 @@ class AgentSession:
             "max_parallel_subagents": saved.get(
                 "max_parallel_subagents",
                 webstore.DEFAULT_MAX_PARALLEL_SUBAGENTS),
+            "prompt_templates": saved.get("prompt_templates") or [],
         }
 
     def _apply_active_provider_locked(self, saved):
@@ -692,6 +693,22 @@ class AgentSession:
             root = memory_mod.find_repo_root(self.cwd)
             memory_mod.write_notes(root, notes)
             return memory_mod.memory_status(self.cwd)
+
+    def prompt_templates_info(self):
+        with self.lock:
+            saved = webstore.load_settings(self.state_dir) \
+                if self.state_dir else {}
+            return {"builtin": prompt_templates.builtin_templates(),
+                    "custom": saved.get("prompt_templates") or []}
+
+    def update_prompt_templates(self, templates):
+        with self.lock:
+            if self.closed:
+                raise SessionBusy("سرور در حال بسته‌شدن است.")
+            if not self.state_dir:
+                raise ValueError("ذخیرهٔ تنظیمات در این نشست فعال نیست.")
+            webstore.save_prompt_templates(self.state_dir, templates)
+            return self.prompt_templates_info()
 
     def list_checkpoints(self):
         with self.lock:
@@ -1586,6 +1603,9 @@ class WebHandler(BaseHTTPRequestHandler):
         if path == "/api/memory":
             self._send_json(200, session.memory_info())
             return
+        if path == "/api/prompt-templates":
+            self._send_json(200, session.prompt_templates_info())
+            return
         if path == "/api/checkpoints":
             self._send_json(200, session.list_checkpoints())
             return
@@ -1869,6 +1889,21 @@ class WebHandler(BaseHTTPRequestHandler):
             except OSError as e:
                 self._send_error_json(
                     500, "save_failed", f"ذخیرهٔ حافظه ممکن نشد: {e}")
+            else:
+                self._send_json(200, {"ok": True, **result})
+            return
+
+        if path == "/api/prompt-templates":
+            try:
+                result = session.update_prompt_templates(
+                    data.get("templates"))
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ValueError as e:
+                self._send_error_json(400, "bad_prompt_templates", str(e))
+            except OSError as e:
+                self._send_error_json(
+                    500, "save_failed", f"ذخیرهٔ قالب‌ها ممکن نشد: {e}")
             else:
                 self._send_json(200, {"ok": True, **result})
             return
