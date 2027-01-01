@@ -263,12 +263,92 @@ class AgentSession:
         return ctx
 
     def _settings_payload_locked(self):
+        saved = webstore.load_settings(self.state_dir) if self.state_dir \
+            else {}
+        providers = [{
+            "id": p["id"],
+            "name": p["name"],
+            "base_url": p["base_url"],
+            "model": p["model"],
+            "has_api_key": bool(p["api_key"]),
+            "api_key_hint": llm.mask_api_key(p["api_key"]),
+        } for p in saved.get("providers") or []]
         return {
             "base_url": llm.BASE_URL,
             "model": llm.MODEL,
             "has_api_key": bool(llm.API_KEY),
             "api_key_hint": llm.mask_api_key(llm.API_KEY),
+            "providers": providers,
+            "active_provider_id": saved.get("active_provider_id"),
         }
+
+    def _apply_active_provider_locked(self, saved):
+        """Point the shared llm client at the active provider and refresh
+        system prompts (they name the model).  Caller holds the lock."""
+        active = webstore.active_provider(saved)
+        if active is not None:
+            kwargs = {"api_key": active["api_key"] or None}
+            if active["base_url"]:
+                kwargs["base_url"] = active["base_url"]
+            if active["model"]:
+                kwargs["model"] = active["model"]
+            llm.configure(**kwargs)
+        prompt = build_system_prompt()
+        for chat in self.chats.values():
+            messages = chat.get("messages") or []
+            if messages and messages[0].get("role") == "system":
+                messages[0] = {**messages[0], "content": prompt}
+            else:
+                messages.insert(0, {"role": "system", "content": prompt})
+            chat["messages"] = messages
+            if chat["id"] == self.active_chat_id:
+                self.messages = messages
+        self._persist_locked()
+        payload = {
+            "type": "settings",
+            "settings": self._settings_payload_locked(),
+            "model": {"name": llm.MODEL, "base_url": llm.BASE_URL},
+            "context": self._context_locked(),
+        }
+        self._emit_locked(payload)
+        return {"settings": payload["settings"], "model": payload["model"],
+                "context": payload["context"]}
+
+    def _provider_guard_locked(self):
+        if self.closed:
+            raise SessionBusy("سرور در حال بسته‌شدن است.")
+        if self.busy:
+            raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
+        if not self.state_dir:
+            raise ValueError("ذخیرهٔ تنظیمات در این نشست فعال نیست.")
+
+    def save_provider(self, data):
+        if not isinstance(data, dict):
+            raise ValueError("مشخصات ارائه‌دهنده معتبر نیست.")
+        clear_flag = data.get("clear_api_key", False)
+        if not isinstance(clear_flag, bool):
+            raise ValueError("clear_api_key must be a boolean")
+        with self.lock:
+            self._provider_guard_locked()
+            saved = webstore.upsert_provider(
+                self.state_dir, data, clear_api_key=clear_flag)
+            return self._apply_active_provider_locked(saved)
+
+    def delete_provider(self, provider_id):
+        if not isinstance(provider_id, str) or not provider_id:
+            raise ValueError("شناسهٔ ارائه‌دهنده معتبر نیست.")
+        with self.lock:
+            self._provider_guard_locked()
+            saved = webstore.delete_provider(self.state_dir, provider_id)
+            return self._apply_active_provider_locked(saved)
+
+    def set_active_provider(self, provider_id):
+        if not isinstance(provider_id, str) or not provider_id:
+            raise ValueError("شناسهٔ ارائه‌دهنده معتبر نیست.")
+        with self.lock:
+            self._provider_guard_locked()
+            saved = webstore.set_active_provider(self.state_dir, provider_id)
+            return self._apply_active_provider_locked(saved)
 
     def _new_chat_locked(self, title=None):
         now = time.time()
@@ -810,27 +890,9 @@ class AgentSession:
                     })
                 except OSError:
                     pass
-            prompt = build_system_prompt()
-            for chat in self.chats.values():
-                messages = chat.get("messages") or []
-                if messages and messages[0].get("role") == "system":
-                    messages[0] = {**messages[0], "content": prompt}
-                else:
-                    messages.insert(0, {"role": "system", "content": prompt})
-                chat["messages"] = messages
-                if chat["id"] == self.active_chat_id:
-                    self.messages = messages
-            self._persist_locked()
-            payload = {
-                "type": "settings",
-                "settings": self._settings_payload_locked(),
-                "model": {"name": llm.MODEL, "base_url": llm.BASE_URL},
-                "context": self._context_locked(),
-            }
-            self._emit_locked(payload)
-            result = {"settings": payload["settings"], "model": payload["model"],
-                      "context": payload["context"]}
-            return result
+            saved = webstore.load_settings(self.state_dir) \
+                if self.state_dir else {}
+            return self._apply_active_provider_locked(saved)
 
     # ------------------------------------------------------------------
     # SSE subscribers
@@ -1685,6 +1747,27 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True, **result})
             return
 
+        if path in ("/api/providers", "/api/providers/delete",
+                    "/api/providers/active"):
+            try:
+                if path == "/api/providers":
+                    result = session.save_provider(data)
+                elif path == "/api/providers/delete":
+                    result = session.delete_provider(data.get("id"))
+                else:
+                    result = session.set_active_provider(data.get("id"))
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ValueError as e:
+                self._send_error_json(400, "bad_provider", str(e))
+            except OSError as e:
+                self._send_error_json(
+                    500, "save_failed",
+                    f"ذخیرهٔ ارائه‌دهنده ممکن نشد: {e}")
+            else:
+                self._send_json(200, {"ok": True, **result})
+            return
+
         if path == "/api/checkpoints/rollback":
             selector = data.get("id", data.get("selector"))
             if selector is not None and not isinstance(selector, (str, int)):
@@ -1721,20 +1804,10 @@ class WebServer(ThreadingHTTPServer):
 
 
 def _apply_saved_settings(state_dir):
-    saved = webstore.load_settings(state_dir)
-    kwargs = {}
-    if "api_key" in saved:
-        kwargs["api_key"] = saved["api_key"] or None
-    if saved.get("base_url"):
-        kwargs["base_url"] = saved["base_url"]
-    if saved.get("model"):
-        kwargs["model"] = saved["model"]
-    if kwargs:
-        try:
-            llm.configure(**kwargs)
-        except Exception:
-            pass
-
+    try:
+        webstore.apply_saved_settings(state_dir)
+    except Exception:
+        pass
 
 def create_server(cwd, host="127.0.0.1", port=8765, prefetch=True,
                   prefetch_files=40, state_dir=None, token=None):

@@ -40,7 +40,7 @@
     topModelName: $("topModelName"),
     connBadge: $("connBadge"),
     connText: $("connText"),
-    settingsBtn: $("settingsBtn"),
+    settingsGearBtn: $("settingsGearBtn"),
     helpBtn: $("helpBtn"),
     themeBtn: $("themeBtn"),
     chat: $("chat"),
@@ -59,13 +59,6 @@
     modeLabel: $("modeLabel"),
     modeMenu: $("modeMenu"),
     modeCombo: $("modeCombo"),
-    modelBtn: $("modelBtn"),
-    composerModelName: $("composerModelName"),
-    modelMenu: $("modelMenu"),
-    modelCombo: $("modelCombo"),
-    modelOptions: $("modelOptions"),
-    modelCustomForm: $("modelCustomForm"),
-    modelCustomInput: $("modelCustomInput"),
     slashMenu: $("slashMenu"),
     footerProjectName: $("footerProjectName"),
     footerBranch: $("footerBranch"),
@@ -89,20 +82,26 @@
     helpDialog: $("helpDialog"),
     closeHelpBtn: $("closeHelpBtn"),
     settingsDialog: $("settingsDialog"),
-    settingsForm: $("settingsForm"),
-    settingsBaseUrl: $("settingsBaseUrl"),
-    settingsModel: $("settingsModel"),
-    settingsApiKey: $("settingsApiKey"),
-    settingsKeyStatus: $("settingsKeyStatus"),
-    clearApiKeyWrap: $("clearApiKeyWrap"),
-    settingsClearKey: $("settingsClearKey"),
-    settingsError: $("settingsError"),
     closeSettingsBtn: $("closeSettingsBtn"),
     cancelSettingsBtn: $("cancelSettingsBtn"),
-    saveSettingsBtn: $("saveSettingsBtn"),
+    providerList: $("providerList"),
+    addProviderBtn: $("addProviderBtn"),
+    providerEditor: $("providerEditor"),
+    providerEditorTitle: $("providerEditorTitle"),
+    providerName: $("providerName"),
+    providerBaseUrl: $("providerBaseUrl"),
+    providerModel: $("providerModel"),
+    providerApiKey: $("providerApiKey"),
+    providerKeyStatus: $("providerKeyStatus"),
+    clearProviderKeyWrap: $("clearProviderKeyWrap"),
+    providerClearKey: $("providerClearKey"),
+    providerMakeActive: $("providerMakeActive"),
+    providerError: $("providerError"),
+    cancelProviderEditBtn: $("cancelProviderEditBtn"),
+    saveProviderBtn: $("saveProviderBtn"),
     checkpointList: $("checkpointList"),
     refreshCheckpointsBtn: $("refreshCheckpointsBtn"),
-    projectSettingsStatus: $("projectSettingsStatus"),
+
     ruleList: $("ruleList"),
     addRuleBtn: $("addRuleBtn"),
     preHookList: $("preHookList"),
@@ -111,8 +110,7 @@
     addPostHookBtn: $("addPostHookBtn"),
     mcpList: $("mcpList"),
     addMcpBtn: $("addMcpBtn"),
-    projectSettingsError: $("projectSettingsError"),
-    saveProjectSettingsBtn: $("saveProjectSettingsBtn"),
+
   };
 
   const state = {
@@ -126,7 +124,6 @@
     projectSettingsSaving: false,
     checkpointBusy: false,
     checkpoints: [],
-    modelBusy: false,
     modeBusy: false,
     cwdSaving: false,
     noKeyToastShown: false,
@@ -134,7 +131,8 @@
     project: { name: "devagent", cwd: "", branch: "", memory_loaded: false, prefetch: true, prefetch_files: 40 },
     mode: "build",
     model: { name: "", base_url: "" },
-    settings: { base_url: "", model: "", has_api_key: false, api_key_hint: "" },
+    settings: { base_url: "", model: "", has_api_key: false, api_key_hint: "", providers: [], active_provider_id: null },
+    editingProviderId: null,
     chats: [],
     activeChatId: null,
     allowlist: [],
@@ -150,20 +148,12 @@
     { id: "review", label: "بازبینی", desc: "مرور کد و گزارش ریسک‌ها و پیشنهاد اصلاح" },
   ];
 
-  const MODEL_PRESETS = [
-    "gpt-4o-mini",
-    "gpt-4o",
-    "gpt-4.1-mini",
-    "deepseek-chat",
-    "deepseek-reasoner",
-  ];
-
   const SLASH_COMMANDS = [
     { name: "/context", desc: "به‌روزرسانی نوار بودجهٔ توکن" },
     { name: "/compact", desc: "خلاصه‌کردن پیام‌های قدیمی و آزادکردن زمینه" },
     { name: "/new", desc: "شروع یک گفتگوی تازه" },
     { name: "/clear", desc: "پاک‌کردن گفتگوی فعال" },
-    { name: "/settings", desc: "تغییر آدرس سرویس، مدل، کلید API، قوانین، قلاب‌ها و سرورهای MCP" },
+    { name: "/settings", desc: "ارائه‌دهنده‌ها، قوانین مجوز، قلاب‌ها و سرورهای MCP" },
     { name: "/checkpoints", desc: "نمایش نقطه‌های بازگشت این گفتگو" },
     { name: "/help", desc: "بازکردن راهنمای دستورها" },
     { name: "/exit", desc: "راهنمای بستن Web UI" },
@@ -661,42 +651,213 @@
   }
 
   // ------------------------------------------------------------------
-  // Runtime settings (base URL / model / API key)
+  // Settings modal: providers (connection) + project sections
   // ------------------------------------------------------------------
 
-  function refreshSettingsStatus() {
-    const s = state.settings || {};
-    if (els.settingsKeyStatus) {
-      els.settingsKeyStatus.textContent = s.has_api_key
-        ? `کلید ذخیره شده است (${s.api_key_hint || "…"}) — برای تغییر، کلید جدید وارد کنید.`
-        : "هنوز کلیدی ثبت نشده است؛ کلید API سرویس خود را وارد کنید.";
-    }
-    if (els.clearApiKeyWrap) els.clearApiKeyWrap.hidden = !s.has_api_key;
-    if (!s.has_api_key && els.settingsClearKey) els.settingsClearKey.checked = false;
+  function showProviderError(message) {
+    if (!els.providerError) return;
+    els.providerError.hidden = !message;
+    els.providerError.textContent = message || "";
   }
 
-  function showSettingsError(message) {
-    if (!els.settingsError) return;
-    if (!message) {
-      els.settingsError.hidden = true;
-      els.settingsError.textContent = "";
+  function providersOf() {
+    return Array.isArray(state.settings.providers)
+      ? state.settings.providers : [];
+  }
+
+  function renderProviders() {
+    if (!els.providerList) return;
+    els.providerList.textContent = "";
+    const providers = providersOf();
+    if (!providers.length) {
+      els.providerList.appendChild(div("provider-empty",
+        "هنوز ارائه‌دهنده‌ای ذخیره نشده است؛ با دکمهٔ زیر یکی اضافه کنید."));
       return;
     }
-    els.settingsError.hidden = false;
-    els.settingsError.textContent = message;
+    const blocked = state.settingsSaving || !state.connected
+      || state.busy || state.compacting;
+    providers.forEach((provider) => {
+      const active = provider.id === state.settings.active_provider_id;
+      const row = div("provider-row" + (active ? " is-active" : ""));
+      const main = div("provider-main");
+      const title = div("provider-title");
+      title.appendChild(span("provider-name", provider.name));
+      if (active) title.appendChild(span("provider-active-badge", "فعال"));
+      const meta = div("provider-meta",
+        `${provider.model} — ${provider.base_url}`
+        + (provider.has_api_key
+          ? ` — کلید ${provider.api_key_hint || "…"}`
+          : " — بدون کلید"));
+      meta.dir = "ltr";
+      main.append(title, meta);
+      const actions = div("provider-actions");
+      const activateBtn = el("button", "btn btn-ghost btn-sm",
+        active ? "فعال است" : "فعال کن");
+      activateBtn.type = "button";
+      activateBtn.disabled = blocked || active;
+      activateBtn.addEventListener("click", () => activateProvider(provider));
+      const editBtn = el("button", "btn btn-ghost btn-sm", "ویرایش");
+      editBtn.type = "button";
+      editBtn.disabled = blocked;
+      editBtn.addEventListener("click", () => openProviderEditor(provider));
+      const deleteBtn = el("button", "row-remove-btn", "حذف");
+      deleteBtn.type = "button";
+      deleteBtn.disabled = blocked || active;
+      deleteBtn.title = active
+        ? "ارائه‌دهندهٔ فعال را نمی‌شود حذف کرد؛ اول دیگری را فعال کنید."
+        : "حذف ارائه‌دهنده";
+      deleteBtn.addEventListener("click", () => deleteProvider(provider));
+      actions.append(activateBtn, editBtn, deleteBtn);
+      row.append(main, actions);
+      els.providerList.appendChild(row);
+    });
+  }
+
+  function openProviderEditor(provider) {
+    state.editingProviderId = provider ? provider.id : null;
+    if (els.providerEditorTitle) {
+      els.providerEditorTitle.textContent = provider
+        ? `ویرایش ${provider.name}` : "ارائه‌دهندهٔ جدید";
+    }
+    if (els.providerName) els.providerName.value = provider ? provider.name : "";
+    if (els.providerBaseUrl) {
+      els.providerBaseUrl.value = provider ? provider.base_url : "";
+    }
+    if (els.providerModel) els.providerModel.value = provider ? provider.model : "";
+    if (els.providerApiKey) els.providerApiKey.value = "";
+    if (els.providerClearKey) els.providerClearKey.checked = false;
+    if (els.clearProviderKeyWrap) {
+      els.clearProviderKeyWrap.hidden = !(provider && provider.has_api_key);
+    }
+    if (els.providerKeyStatus) {
+      els.providerKeyStatus.textContent = provider && provider.has_api_key
+        ? `کلید ذخیره شده است (${provider.api_key_hint || "…"}) — برای تغییر، کلید جدید وارد کنید.`
+        : "هنوز کلیدی برای این ارائه‌دهنده ثبت نشده است.";
+    }
+    if (els.providerMakeActive) {
+      els.providerMakeActive.checked = !provider
+        || provider.id === state.settings.active_provider_id;
+    }
+    showProviderError("");
+    if (els.providerEditor) els.providerEditor.hidden = false;
+    if (els.providerName) els.providerName.focus();
+  }
+
+  function closeProviderEditor() {
+    state.editingProviderId = null;
+    if (els.providerEditor) els.providerEditor.hidden = true;
+    if (els.providerApiKey) els.providerApiKey.value = "";
+    showProviderError("");
+  }
+
+  async function providerRequest(path, payload, successMessage) {
+    if (state.settingsSaving) return false;
+    if (!state.connected) {
+      showProviderError("ارتباط با سرور برقرار نیست.");
+      return false;
+    }
+    state.settingsSaving = true;
+    showProviderError("");
+    updateSettingsButtons();
+    renderProviders();
+    try {
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "ذخیرهٔ ارائه‌دهنده ناموفق بود.");
+      applySettingsEvent(data);
+      toast(successMessage, "good");
+      return true;
+    } catch (err) {
+      showProviderError(err.message || "ذخیرهٔ ارائه‌دهنده ناموفق بود.");
+      toast(err.message || "ذخیرهٔ ارائه‌دهنده ناموفق بود.", "error");
+      return false;
+    } finally {
+      state.settingsSaving = false;
+      updateSettingsButtons();
+      renderProviders();
+      updateComposer();
+    }
+  }
+
+  async function saveProvider(ev) {
+    if (ev) ev.preventDefault();
+    const name = String(els.providerName ? els.providerName.value : "").trim();
+    const baseUrl = String(els.providerBaseUrl ? els.providerBaseUrl.value : "").trim();
+    const model = String(els.providerModel ? els.providerModel.value : "").trim();
+    const apiKey = String(els.providerApiKey ? els.providerApiKey.value : "").trim();
+    if (!name) {
+      showProviderError("نام ارائه‌دهنده را وارد کنید.");
+      if (els.providerName) els.providerName.focus();
+      return;
+    }
+    if (!/^https?:\/\/\S+$/i.test(baseUrl)) {
+      showProviderError("آدرس سرویس باید یک آدرس معتبر با http:// یا https:// باشد.");
+      if (els.providerBaseUrl) els.providerBaseUrl.focus();
+      return;
+    }
+    if (!model) {
+      showProviderError("نام مدل را وارد کنید.");
+      if (els.providerModel) els.providerModel.focus();
+      return;
+    }
+    const payload = {
+      name, base_url: baseUrl, model,
+      make_active: !!(els.providerMakeActive && els.providerMakeActive.checked),
+    };
+    if (state.editingProviderId) payload.id = state.editingProviderId;
+    if (apiKey) payload.api_key = apiKey;
+    if (els.providerClearKey && els.providerClearKey.checked) {
+      payload.clear_api_key = true;
+    }
+    if (await providerRequest("/api/providers", payload, "ارائه‌دهنده ذخیره شد.")) {
+      closeProviderEditor();
+    }
+  }
+
+  async function activateProvider(provider) {
+    await providerRequest("/api/providers/active", { id: provider.id },
+      `ارائه‌دهندهٔ فعال: ${provider.name}`);
+  }
+
+  async function deleteProvider(provider) {
+    if (!window.confirm(`ارائه‌دهندهٔ «${provider.name}» حذف شود؟`)) return;
+    if (state.editingProviderId === provider.id) closeProviderEditor();
+    await providerRequest("/api/providers/delete", { id: provider.id },
+      "ارائه‌دهنده حذف شد.");
+  }
+
+  function showSettingsSection(name) {
+    document.querySelectorAll("[data-settings-menu]").forEach((btn) => {
+      const active = btn.dataset.settingsMenu === name;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-current", active ? "true" : "false");
+    });
+    document.querySelectorAll("[data-settings-section]").forEach((section) => {
+      section.hidden = section.dataset.settingsSection !== name;
+    });
   }
 
   function updateSettingsButtons() {
-    if (els.saveSettingsBtn) {
-      const blocked = state.settingsSaving || !state.connected || state.busy || state.compacting;
-      els.saveSettingsBtn.disabled = blocked;
-      els.saveSettingsBtn.textContent = state.settingsSaving ? "در حال ذخیره…" : "ذخیرهٔ تنظیمات";
+    if (els.saveProviderBtn) {
+      const blocked = state.settingsSaving || !state.connected
+        || state.busy || state.compacting;
+      els.saveProviderBtn.disabled = blocked;
+      els.saveProviderBtn.textContent = state.settingsSaving
+        ? "در حال ذخیره…" : "ذخیرهٔ ارائه‌دهنده";
     }
-    if (els.settingsBtn) els.settingsBtn.disabled = !state.connected || !state.booted;
-    if (els.saveProjectSettingsBtn) {
-      els.saveProjectSettingsBtn.disabled = state.projectSettingsSaving
+    if (els.settingsGearBtn) {
+      els.settingsGearBtn.disabled = !state.connected || !state.booted;
+    }
+    document.querySelectorAll(".save-project-settings-btn").forEach((btn) => {
+      btn.disabled = state.projectSettingsSaving
         || !state.connected || state.busy || state.compacting;
-    }
+      btn.textContent = state.projectSettingsSaving
+        ? "در حال ذخیره…" : "ذخیرهٔ تنظیمات پروژه";
+    });
   }
 
   function applySettingsEvent(ev) {
@@ -705,21 +866,16 @@
     if (ev.model) state.model = ev.model;
     if (ev.context) updateContext(ev.context);
     updateSidebar();
-    refreshSettingsStatus();
-    renderModelMenu();
+    renderProviders();
     updateSettingsButtons();
     updateComposer();
   }
 
-  function openSettings() {
+  function openSettings(section) {
     if (!els.settingsDialog) return;
-    const s = state.settings || {};
-    if (els.settingsBaseUrl) els.settingsBaseUrl.value = s.base_url || state.model.base_url || "";
-    if (els.settingsModel) els.settingsModel.value = s.model || state.model.name || "";
-    if (els.settingsApiKey) els.settingsApiKey.value = "";
-    if (els.settingsClearKey) els.settingsClearKey.checked = false;
-    showSettingsError("");
-    refreshSettingsStatus();
+    showSettingsSection(section || "connection");
+    closeProviderEditor();
+    renderProviders();
     updateSettingsButtons();
     loadProjectSettings();
     if (typeof els.settingsDialog.showModal === "function") {
@@ -727,11 +883,11 @@
     } else {
       els.settingsDialog.setAttribute("open", "");
     }
-    if (els.settingsBaseUrl) els.settingsBaseUrl.focus();
   }
 
   function closeSettings() {
     if (!els.settingsDialog) return;
+    closeProviderEditor();
     if (typeof els.settingsDialog.close === "function") {
       if (els.settingsDialog.open) els.settingsDialog.close();
     } else {
@@ -739,68 +895,15 @@
     }
   }
 
-  async function saveSettings(ev) {
-    if (ev) ev.preventDefault();
-    if (state.settingsSaving) return;
-    if (!state.connected) {
-      showSettingsError("ارتباط با سرور برقرار نیست.");
-      return;
-    }
-    const baseUrl = String(els.settingsBaseUrl ? els.settingsBaseUrl.value : "").trim();
-    const model = String(els.settingsModel ? els.settingsModel.value : "").trim();
-    const apiKey = String(els.settingsApiKey ? els.settingsApiKey.value : "").trim();
-    const clearKey = !!(els.settingsClearKey && els.settingsClearKey.checked);
-    if (!baseUrl) {
-      showSettingsError("آدرس سرویس را وارد کنید.");
-      if (els.settingsBaseUrl) els.settingsBaseUrl.focus();
-      return;
-    }
-    if (!/^https?:\/\/\S+$/i.test(baseUrl)) {
-      showSettingsError("آدرس سرویس باید یک آدرس معتبر با http:// یا https:// باشد.");
-      if (els.settingsBaseUrl) els.settingsBaseUrl.focus();
-      return;
-    }
-    if (!model) {
-      showSettingsError("نام مدل را وارد کنید.");
-      if (els.settingsModel) els.settingsModel.focus();
-      return;
-    }
-    const payload = { base_url: baseUrl, model };
-    if (apiKey) payload.api_key = apiKey;
-    if (clearKey) payload.clear_api_key = true;
-    state.settingsSaving = true;
-    showSettingsError("");
-    updateSettingsButtons();
-    try {
-      const res = await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || "ذخیرهٔ تنظیمات ناموفق بود.");
-      applySettingsEvent(data);
-      if (els.settingsApiKey) els.settingsApiKey.value = "";
-      if (els.settingsClearKey) els.settingsClearKey.checked = false;
-      closeSettings();
-      toast("تنظیمات ذخیره شد.", "good");
-    } catch (err) {
-      showSettingsError(err.message || "ذخیرهٔ تنظیمات ناموفق بود.");
-    } finally {
-      state.settingsSaving = false;
-      updateSettingsButtons();
-      updateComposer();
-    }
-  }
-
   // ------------------------------------------------------------------
-  // Project settings page section (rules + hooks in .devagent/settings.json)
+  // Project settings sections (rules + hooks + MCP in .devagent/settings.json)
   // ------------------------------------------------------------------
 
   function showProjectSettingsError(message) {
-    if (!els.projectSettingsError) return;
-    els.projectSettingsError.hidden = !message;
-    els.projectSettingsError.textContent = message || "";
+    document.querySelectorAll(".project-settings-error").forEach((box) => {
+      box.hidden = !message;
+      box.textContent = message || "";
+    });
   }
 
   function removeRowButton(row, label) {
@@ -1017,11 +1120,11 @@
       Object.entries(settings.mcpServers || {})
         .forEach(([name, cfg]) => addMcpRow(name, cfg, statuses[name]));
     }
-    if (els.projectSettingsStatus) {
-      els.projectSettingsStatus.textContent = data && data.exists
+    document.querySelectorAll(".project-settings-status").forEach((node) => {
+      node.textContent = data && data.exists
         ? "فایل موجود است و مقادیر زیر از همان خوانده شده‌اند."
         : "هنوز فایلی ساخته نشده است؛ با ذخیرهٔ این بخش ساخته می‌شود.";
-    }
+    });
     showProjectSettingsError(data && data.error
       ? `فایل فعلی معتبر نیست: ${data.error} — با ذخیرهٔ این بخش، فایل معتبر جای آن را می‌گیرد.`
       : "");
@@ -1071,10 +1174,7 @@
     };
     state.projectSettingsSaving = true;
     showProjectSettingsError("");
-    if (els.saveProjectSettingsBtn) {
-      els.saveProjectSettingsBtn.disabled = true;
-      els.saveProjectSettingsBtn.textContent = "در حال ذخیره…";
-    }
+    updateSettingsButtons();
     try {
       const res = await fetch("/api/project-settings", {
         method: "POST",
@@ -1089,9 +1189,6 @@
       showProjectSettingsError(err.message || "ذخیرهٔ تنظیمات پروژه ناموفق بود.");
     } finally {
       state.projectSettingsSaving = false;
-      if (els.saveProjectSettingsBtn) {
-        els.saveProjectSettingsBtn.textContent = "ذخیرهٔ تنظیمات پروژه";
-      }
       updateSettingsButtons();
     }
   }
@@ -1276,12 +1373,12 @@
   }
 
   // ------------------------------------------------------------------
-  // Model selector, agent mode, attachments, working directory
+  // Agent mode, attachments, working directory
   // ------------------------------------------------------------------
 
   function closeMenus() {
-    [els.modeMenu, els.modelMenu].forEach((menu) => { if (menu) menu.hidden = true; });
-    [els.modeBtn, els.modelBtn].forEach((btn) => {
+    [els.modeMenu].forEach((menu) => { if (menu) menu.hidden = true; });
+    [els.modeBtn].forEach((btn) => {
       if (btn) btn.setAttribute("aria-expanded", "false");
     });
   }
@@ -1315,82 +1412,6 @@
       btn.addEventListener("click", () => changeMode(mode.id));
       els.modeMenu.appendChild(btn);
     });
-  }
-
-  function renderModelMenu() {
-    if (!els.modelOptions) return;
-    els.modelOptions.textContent = "";
-    const current = state.model.name || state.settings.model || "";
-    const names = [];
-    if (current) names.push(current);
-    MODEL_PRESETS.forEach((name) => {
-      if (!names.includes(name)) names.push(name);
-    });
-    const blocked = !state.connected || !state.booted || state.busy
-      || state.compacting || state.chatActionBusy || state.modelBusy;
-    names.forEach((name) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "combo-option";
-      btn.dataset.model = name;
-      btn.setAttribute("role", "option");
-      const active = name === current;
-      btn.setAttribute("aria-selected", active ? "true" : "false");
-      if (active) btn.dataset.active = "true";
-      btn.disabled = blocked;
-      const label = span("combo-option-name", name);
-      label.dir = "ltr";
-      btn.append(label, span("combo-check", active ? "✓" : ""));
-      btn.addEventListener("click", () => changeModel(name));
-      els.modelOptions.appendChild(btn);
-    });
-    if (els.modelCustomInput) {
-      els.modelCustomInput.disabled = blocked;
-      els.modelCustomInput.value = "";
-    }
-    if (els.modelCustomForm) {
-      els.modelCustomForm.querySelector("button").disabled = blocked;
-    }
-  }
-
-  async function changeModel(rawName) {
-    const name = String(rawName || "").trim();
-    if (!name) {
-      toast("نام مدل را وارد کنید.", "warn");
-      return;
-    }
-    const current = state.model.name || state.settings.model || "";
-    if (name === current) {
-      closeMenus();
-      return;
-    }
-    if (!state.connected || !state.booted) {
-      toast("ارتباط با سرور برقرار نیست.", "error");
-      return;
-    }
-    if (state.busy || state.compacting || state.chatActionBusy || state.modelBusy) {
-      toast("تا پایان کار فعلی صبر کنید.", "info");
-      return;
-    }
-    state.modelBusy = true;
-    closeMenus();
-    updateComposer();
-    try {
-      const res = await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: name }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || "تغییر مدل ناموفق بود.");
-      applySettingsEvent(data);
-      toast(`مدل به ${(data.model && data.model.name) || name} تغییر کرد.`, "good");
-    } catch (err) {
-      toast(err.message || "تغییر مدل ناموفق بود.", "error");
-    } finally {
-      state.modelBusy = false;
-      updateComposer();
-    }
   }
 
   async function changeMode(mode) {
@@ -1806,19 +1827,9 @@
     setChatControlsDisabled(blockChats);
 
     if (els.modeLabel) els.modeLabel.textContent = modeLabelFor(state.mode);
-    if (els.composerModelName) {
-      const modelName = (state.model && state.model.name) || (state.settings && state.settings.model) || "—";
-      els.composerModelName.textContent = modelName;
-      if (els.modelBtn) {
-        const baseUrl = (state.model && state.model.base_url) || (state.settings && state.settings.base_url) || "";
-        els.modelBtn.title = baseUrl ? `${modelName} — ${baseUrl}` : modelName;
-      }
-    }
     if (els.modeBtn) els.modeBtn.disabled = !editable;
-    if (els.modelBtn) els.modelBtn.disabled = !editable;
     if (els.attachBtn) els.attachBtn.disabled = blockTools;
     if (els.cwdBtn) els.cwdBtn.disabled = blockTools || state.chatActionBusy || state.cwdSaving;
-    if (els.modelCustomInput) els.modelCustomInput.disabled = blockTools || state.modelBusy;
 
     if (blockTools) closeMenus();
     if (blockTools) hideSlashMenu();
@@ -2672,10 +2683,23 @@
       if (e.target === els.helpDialog) closeHelp();
     });
 
-    if (els.settingsBtn) els.settingsBtn.addEventListener("click", openSettings);
+    if (els.settingsGearBtn) {
+      els.settingsGearBtn.addEventListener("click", () => openSettings());
+    }
     if (els.closeSettingsBtn) els.closeSettingsBtn.addEventListener("click", closeSettings);
     if (els.cancelSettingsBtn) els.cancelSettingsBtn.addEventListener("click", closeSettings);
-    if (els.settingsForm) els.settingsForm.addEventListener("submit", saveSettings);
+    document.querySelectorAll("[data-settings-menu]").forEach((btn) => {
+      btn.addEventListener("click", () => showSettingsSection(btn.dataset.settingsMenu));
+    });
+    if (els.addProviderBtn) {
+      els.addProviderBtn.addEventListener("click", () => openProviderEditor(null));
+    }
+    if (els.cancelProviderEditBtn) {
+      els.cancelProviderEditBtn.addEventListener("click", closeProviderEditor);
+    }
+    if (els.providerEditor) {
+      els.providerEditor.addEventListener("submit", saveProvider);
+    }
     if (els.settingsDialog) {
       els.settingsDialog.addEventListener("click", (e) => {
         if (e.target === els.settingsDialog) closeSettings();
@@ -2685,11 +2709,13 @@
     if (els.addPreHookBtn) els.addPreHookBtn.addEventListener("click", () => addHookRow(els.preHookList, {}));
     if (els.addPostHookBtn) els.addPostHookBtn.addEventListener("click", () => addHookRow(els.postHookList, {}));
     if (els.addMcpBtn) els.addMcpBtn.addEventListener("click", () => addMcpRow("", {}, null));
-    if (els.saveProjectSettingsBtn) els.saveProjectSettingsBtn.addEventListener("click", saveProjectSettings);
+    document.querySelectorAll(".save-project-settings-btn").forEach((btn) => {
+      btn.addEventListener("click", saveProjectSettings);
+    });
     if (els.refreshCheckpointsBtn) els.refreshCheckpointsBtn.addEventListener("click", () => refreshCheckpoints(true));
-    if (els.settingsClearKey) {
-      els.settingsClearKey.addEventListener("change", () => {
-        if (els.settingsClearKey.checked && els.settingsApiKey) els.settingsApiKey.value = "";
+    if (els.providerClearKey) {
+      els.providerClearKey.addEventListener("change", () => {
+        if (els.providerClearKey.checked && els.providerApiKey) els.providerApiKey.value = "";
       });
     }
 
@@ -2739,52 +2765,22 @@
       });
     }
 
-    const toggleCombo = (which) => {
-      const menu = which === "mode" ? els.modeMenu : els.modelMenu;
-      const btn = which === "mode" ? els.modeBtn : els.modelBtn;
-      const otherMenu = which === "mode" ? els.modelMenu : els.modeMenu;
-      const otherBtn = which === "mode" ? els.modelBtn : els.modeBtn;
-      if (!menu || !btn) return;
-      if (otherMenu) otherMenu.hidden = true;
-      if (otherBtn) otherBtn.setAttribute("aria-expanded", "false");
-      const opening = menu.hidden;
+    const toggleModeMenu = () => {
+      if (!els.modeMenu || !els.modeBtn) return;
+      const opening = els.modeMenu.hidden;
+      if (opening) renderModeMenu();
+      els.modeMenu.hidden = !opening;
+      els.modeBtn.setAttribute("aria-expanded", opening ? "true" : "false");
       if (opening) {
-        if (which === "mode") renderModeMenu();
-        else renderModelMenu();
-      }
-      menu.hidden = !opening;
-      btn.setAttribute("aria-expanded", opening ? "true" : "false");
-      if (opening) {
-        const first = menu.querySelector("button:not(:disabled)");
+        const first = els.modeMenu.querySelector("button:not(:disabled)");
         if (first) first.focus();
       }
     };
     if (els.modeBtn) els.modeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      toggleCombo("mode");
+      toggleModeMenu();
     });
-    if (els.modelBtn) els.modelBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      toggleCombo("model");
-    });
-    if (els.modelCustomForm) {
-      const applyCustomModel = () => {
-        const value = els.modelCustomInput ? els.modelCustomInput.value : "";
-        changeModel(value);
-      };
-      const applyBtn = els.modelCustomForm.querySelector("button");
-      if (applyBtn) applyBtn.addEventListener("click", applyCustomModel);
-      if (els.modelCustomInput) {
-        els.modelCustomInput.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && !e.isComposing) {
-            e.preventDefault();
-            applyCustomModel();
-          }
-        });
-      }
-    }
     if (els.modeMenu) els.modeMenu.addEventListener("click", (e) => e.stopPropagation());
-    if (els.modelMenu) els.modelMenu.addEventListener("click", (e) => e.stopPropagation());
     document.addEventListener("click", (e) => {
       if (!e.target.closest || !e.target.closest(".combo")) closeMenus();
     });

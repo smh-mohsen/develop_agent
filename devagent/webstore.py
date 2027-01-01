@@ -1,9 +1,15 @@
-"""Small JSON store for Web UI settings and per-project chat history.
+"""Small JSON store for shared settings and per-project chat history.
 
 Everything lives under the user's state directory (``~/.devagent`` by default,
-or ``DEVAGENT_STATE_DIR``).  Settings may contain an API key, so the file is
+or ``DEVAGENT_STATE_DIR``).  Settings may contain API keys, so the file is
 written atomically and restricted to the current user on POSIX.  Chat history
 is keyed by the absolute project path so each project keeps its own list.
+
+Connection settings hold several named providers (name, base_url, model,
+api_key); exactly one is active and drives new turns in both the Web UI and
+the CLI.  The legacy single-provider shape (top-level api_key/base_url/model)
+is migrated to a provider entry on load, and the active provider is mirrored
+back to those top-level keys on save so older readers keep working.
 """
 
 import hashlib
@@ -11,11 +17,14 @@ import json
 import os
 import re
 import tempfile
+import uuid
+from urllib.parse import urlparse
 
 SETTINGS_FILE = "settings.json"
 CHATS_FILE = "chats.json"
 SESSIONS_FILE = "cli-sessions.json"
 PRICE_KEYS = ("price_input_per_1m", "price_output_per_1m")
+PROVIDER_FIELDS = ("name", "base_url", "model", "api_key")
 
 
 def default_state_dir():
@@ -72,16 +81,147 @@ def _write_json(path, data):
             pass
 
 
+# ----------------------------------------------------------------------
+# providers
+# ----------------------------------------------------------------------
+
+def _clean_str(value):
+    return value.strip() if isinstance(value, str) else ""
+
+
+def provider_name_for(base_url, model=""):
+    """A sensible display name for a migrated legacy provider."""
+    host = (urlparse(base_url or "").hostname or "").lower()
+    known = {"api.openai.com": "OpenAI", "openrouter.ai": "OpenRouter",
+             "api.deepseek.com": "DeepSeek"}
+    if host in known:
+        return known[host]
+    label = host
+    for prefix in ("api.", "www."):
+        if label.startswith(prefix):
+            label = label[len(prefix):]
+    label = label.split(".")[0] if label else ""
+    if label:
+        return label[:1].upper() + label[1:]
+    return "Default"
+
+
+def _clean_provider(raw, fallback_id=None):
+    if not isinstance(raw, dict):
+        return None
+    provider = {
+        "id": _clean_str(raw.get("id")) or fallback_id or uuid.uuid4().hex[:12],
+        "name": _clean_str(raw.get("name")),
+        "base_url": _clean_str(raw.get("base_url")).rstrip("/"),
+        "model": _clean_str(raw.get("model")),
+        # Keep an explicit empty api_key so a cleared key stays cleared
+        # across restarts instead of silently falling back to the env.
+        "api_key": _clean_str(raw.get("api_key")),
+    }
+    if not provider["name"]:
+        provider["name"] = provider_name_for(provider["base_url"],
+                                             provider["model"])
+    return provider
+
+
+def _normalise_providers(data):
+    """Return (providers, active_id) from raw settings data.
+
+    Migrates the legacy top-level api_key/base_url/model into one provider
+    entry when no providers list exists yet.
+    """
+    providers = []
+    seen_ids = set()
+    raw_list = data.get("providers")
+    if isinstance(raw_list, list):
+        for raw in raw_list:
+            provider = _clean_provider(raw)
+            if provider is None or provider["id"] in seen_ids:
+                continue
+            seen_ids.add(provider["id"])
+            providers.append(provider)
+    if not providers:
+        legacy = {key: data[key] for key in ("api_key", "base_url", "model")
+                  if isinstance(data.get(key), str)}
+        if legacy:
+            # Deterministic id so the migrated provider keeps its identity
+            # across loads until the new shape is first saved.
+            digest = hashlib.sha256(
+                (legacy.get("base_url", "") + "\n"
+                 + legacy.get("model", "")).encode("utf-8")).hexdigest()[:12]
+            providers = [_clean_provider({
+                "id": "legacy-" + digest,
+                "name": provider_name_for(legacy.get("base_url", ""),
+                                          legacy.get("model", "")),
+                "base_url": legacy.get("base_url", ""),
+                "model": legacy.get("model", ""),
+                "api_key": legacy.get("api_key", ""),
+            })]
+    active_id = _clean_str(data.get("active_provider_id"))
+    if active_id not in seen_ids and providers:
+        # A migrated legacy provider has a fresh id; it is the active one.
+        active_id = providers[0]["id"]
+    return providers, active_id or None
+
+
+def active_provider(settings):
+    providers = settings.get("providers") or []
+    active_id = settings.get("active_provider_id")
+    for provider in providers:
+        if provider.get("id") == active_id:
+            return provider
+    return providers[0] if providers else None
+
+
+def validate_provider(provider, providers=()):
+    """Raise ValueError (Persian, user-facing) if a provider is invalid."""
+    name = _clean_str(provider.get("name"))
+    if not name:
+        raise ValueError("نام ارائه‌دهنده را وارد کنید.")
+    if len(name) > 80:
+        raise ValueError("نام ارائه‌دهنده خیلی طولانی است.")
+    for other in providers:
+        if other.get("id") != provider.get("id") \
+                and _clean_str(other.get("name")).lower() == name.lower():
+            raise ValueError("ارائه‌دهنده‌ای با این نام از قبل هست.")
+    base_url = _clean_str(provider.get("base_url")).rstrip("/")
+    parsed = urlparse(base_url)
+    if (parsed.scheme not in ("http", "https") or not parsed.netloc
+            or any(ch.isspace() for ch in base_url)):
+        raise ValueError("base_url باید یک آدرس معتبر http(s) باشد.")
+    if len(base_url) > 500:
+        raise ValueError("base_url خیلی طولانی است.")
+    model = _clean_str(provider.get("model"))
+    if not model:
+        raise ValueError("نام مدل نمی‌تواند خالی باشد.")
+    if len(model) > 200 or any(ch.isspace() for ch in model):
+        raise ValueError("نام مدل معتبر نیست.")
+    api_key = provider.get("api_key") or ""
+    if not isinstance(api_key, str):
+        raise ValueError("api_key must be a string")
+    if any(ord(ch) < 32 for ch in api_key.strip()):
+        raise ValueError("کلید API شامل کاراکتر غیرمجاز است.")
+    if len(api_key.strip()) > 500:
+        raise ValueError("کلید API خیلی طولانی است.")
+
+
 def load_settings(state_dir):
     data = _read_json(settings_path(state_dir))
     if not data:
         return {}
+    providers, active_id = _normalise_providers(data)
     out = {}
-    for key in ("api_key", "base_url", "model"):
-        if key in data and isinstance(data[key], str):
-            # Keep an explicit empty api_key so a cleared key stays cleared
-            # across restarts instead of silently falling back to the env.
-            out[key] = data[key].strip()
+    if providers:
+        out["providers"] = providers
+        out["active_provider_id"] = active_id
+        active = active_provider(out)
+        # Mirror the active provider to the legacy keys for existing
+        # readers (usage pricing, older code paths).
+        out["api_key"] = active["api_key"]
+        if active["base_url"]:
+            out["base_url"] = active["base_url"]
+        if active["model"]:
+            out["model"] = active["model"]
     for key in PRICE_KEYS:
         value = data.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool) \
@@ -90,22 +230,162 @@ def load_settings(state_dir):
     return out
 
 
-def save_settings(state_dir, settings):
+def save_settings(state_dir, settings, _apply_legacy=True):
+    settings = dict(settings or {})
+    if isinstance(settings.get("providers"), list):
+        providers, active_id = _normalise_providers(settings)
+        # A caller may pass the full settings dict with a legacy key
+        # edited (CLI /model): apply it to the active provider.
+        active = active_provider({"providers": providers,
+                                  "active_provider_id": active_id})
+        if active is not None and _apply_legacy:
+            for key in ("api_key", "base_url", "model"):
+                value = settings.get(key)
+                if isinstance(value, str) and value.strip() != active[key]:
+                    active[key] = value.strip().rstrip("/") \
+                        if key == "base_url" else value.strip()
+    else:
+        # Legacy-shaped save (single api_key/base_url/model): update the
+        # active provider in place so other providers are not lost.
+        existing = load_settings(state_dir)
+        providers = [dict(p) for p in existing.get("providers") or []]
+        active_id = existing.get("active_provider_id")
+        legacy = {key: settings[key]
+                  for key in ("api_key", "base_url", "model")
+                  if isinstance(settings.get(key), str)}
+        if legacy:
+            active = active_provider({"providers": providers,
+                                      "active_provider_id": active_id})
+            if active is None:
+                active = _clean_provider({
+                    "name": provider_name_for(legacy.get("base_url", "")),
+                    "base_url": "", "model": "", "api_key": ""})
+                providers.append(active)
+                active_id = active["id"]
+            for key, value in legacy.items():
+                active[key] = value.strip().rstrip("/") \
+                    if key == "base_url" else value.strip()
     clean = {}
-    for key in ("api_key", "base_url", "model"):
-        value = settings.get(key)
-        if not isinstance(value, str):
-            continue
-        value = value.strip()
-        if key == "api_key" or value:
-            clean[key] = value
+    if providers:
+        clean["providers"] = providers
+        clean["active_provider_id"] = active_id
+        active = active_provider(clean)
+        clean["api_key"] = active["api_key"]
+        if active["base_url"]:
+            clean["base_url"] = active["base_url"]
+        if active["model"]:
+            clean["model"] = active["model"]
     for key in PRICE_KEYS:
         value = settings.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool) \
                 and value >= 0:
             clean[key] = float(value)
     _write_json(settings_path(state_dir), clean)
-    return clean
+    return load_settings(state_dir)
+
+
+def upsert_provider(state_dir, data, clear_api_key=False):
+    """Create or update one provider; returns the saved settings dict.
+
+    A blank api_key on update keeps the stored key; clear_api_key removes
+    it explicitly.  A newly created provider does not become active unless
+    ``make_active`` is set in ``data`` (or it is the first provider).
+    """
+    if not isinstance(data, dict):
+        raise ValueError("مشخصات ارائه‌دهنده معتبر نیست.")
+    settings = load_settings(state_dir)
+    providers = [dict(p) for p in settings.get("providers") or []]
+    provider_id = _clean_str(data.get("id"))
+    existing = next((p for p in providers if p["id"] == provider_id), None) \
+        if provider_id else None
+    if provider_id and existing is None:
+        raise ValueError("ارائه‌دهنده پیدا نشد.")
+    provider = dict(existing) if existing else {
+        "id": uuid.uuid4().hex[:12], "name": "", "base_url": "",
+        "model": "", "api_key": ""}
+    for field in ("name", "base_url", "model"):
+        if field in data:
+            if not isinstance(data[field], str):
+                raise ValueError(f"{field} must be a string")
+            provider[field] = data[field].strip()
+    provider["base_url"] = provider["base_url"].rstrip("/")
+    if clear_api_key:
+        provider["api_key"] = ""
+    elif "api_key" in data and data["api_key"] is not None:
+        if not isinstance(data["api_key"], str):
+            raise ValueError("api_key must be a string")
+        if data["api_key"].strip():
+            provider["api_key"] = data["api_key"].strip()
+    validate_provider(provider, providers)
+    if existing is None:
+        providers.append(provider)
+    else:
+        providers[providers.index(existing)] = provider
+    active_id = settings.get("active_provider_id")
+    if not providers or active_id not in {p["id"] for p in providers}:
+        active_id = providers[0]["id"]
+    if data.get("make_active") or existing is None and len(providers) == 1:
+        active_id = provider["id"]
+    merged = {**settings, "providers": providers,
+              "active_provider_id": active_id}
+    return save_settings(state_dir, merged, _apply_legacy=False)
+
+
+def delete_provider(state_dir, provider_id):
+    settings = load_settings(state_dir)
+    providers = [dict(p) for p in settings.get("providers") or []]
+    target = next((p for p in providers if p["id"] == provider_id), None)
+    if target is None:
+        raise ValueError("ارائه‌دهنده پیدا نشد.")
+    if settings.get("active_provider_id") == provider_id:
+        raise ValueError(
+            "ارائه‌دهندهٔ فعال را نمی‌شود حذف کرد؛ اول ارائه‌دهندهٔ دیگری "
+            "را فعال کنید.")
+    providers = [p for p in providers if p["id"] != provider_id]
+    merged = {**settings, "providers": providers}
+    return save_settings(state_dir, merged, _apply_legacy=False)
+
+
+def set_active_provider(state_dir, provider_id):
+    settings = load_settings(state_dir)
+    providers = settings.get("providers") or []
+    if not any(p["id"] == provider_id for p in providers):
+        raise ValueError("ارائه‌دهنده پیدا نشد.")
+    merged = {**settings, "active_provider_id": provider_id}
+    return save_settings(state_dir, merged, _apply_legacy=False)
+
+
+def find_provider(settings, selector):
+    """Find a provider by id or case-insensitive name."""
+    selector = _clean_str(selector)
+    providers = settings.get("providers") or []
+    for provider in providers:
+        if provider["id"] == selector:
+            return provider
+    for provider in providers:
+        if provider["name"].lower() == selector.lower():
+            return provider
+    return None
+
+
+def apply_saved_settings(state_dir=None):
+    """Apply the active provider to the llm module.
+
+    Used by both the Web UI and the CLI, so providers entered in one work
+    in the other. Saved values win over the environment; an explicitly
+    cleared api_key stays cleared.
+    """
+    from . import llm
+    saved = load_settings(state_dir or default_state_dir())
+    active = active_provider(saved)
+    if active is not None:
+        kwargs = {"api_key": active["api_key"] or None}
+        if active["base_url"]:
+            kwargs["base_url"] = active["base_url"]
+        if active["model"]:
+            kwargs["model"] = active["model"]
+        llm.configure(**kwargs)
+    return saved
 
 
 def load_chats(state_dir, cwd):
@@ -115,27 +395,6 @@ def load_chats(state_dir, cwd):
 
 def save_chats(state_dir, cwd, data):
     _write_json(chats_path(state_dir, cwd), data)
-
-
-def apply_saved_settings(state_dir=None):
-    """Apply the shared settings store to the llm module.
-
-    Used by both the Web UI and the CLI, so a key/model/base_url entered
-    in one works in the other. Saved values win over the environment;
-    an explicitly cleared api_key stays cleared.
-    """
-    from . import llm
-    saved = load_settings(state_dir or default_state_dir())
-    kwargs = {}
-    if "api_key" in saved:
-        kwargs["api_key"] = saved["api_key"] or None
-    if saved.get("base_url"):
-        kwargs["base_url"] = saved["base_url"]
-    if saved.get("model"):
-        kwargs["model"] = saved["model"]
-    if kwargs:
-        llm.configure(**kwargs)
-    return saved
 
 
 def sessions_path(state_dir, cwd):
