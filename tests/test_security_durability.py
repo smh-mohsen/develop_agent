@@ -200,7 +200,7 @@ def test_plan_mode_removes_mutating_tools(tmp_path, monkeypatch):
     names = [t["function"]["name"]
              for t in fake.chat.completions.calls[0]["tools"]]
     assert names == ["read_file", "background_list", "background_output",
-                     "glob_files", "web_fetch", "web_search", "grep_search"]
+                     "glob_files", "web_fetch", "web_search", "task", "grep_search"]
     # defense in depth: dispatch also refuses
     out = agent.dispatch(
         _call("write_file", {"path": "a.txt", "content": "x"}),
