@@ -126,9 +126,6 @@
             <i class="conn-dot" aria-hidden="true"></i>
             <span id="connText">در حال اتصال</span>
           </span>
-          <button class="icon-btn" id="settingsBtn" type="button" aria-label="تنظیمات اتصال" title="تنظیمات اتصال">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
-          </button>
           <button class="icon-btn" id="helpBtn" type="button" aria-label="راهنما">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 4 1.9c-.9.6-1.6 1.1-1.6 2.3M12 17h.01"/></svg>
           </button>
@@ -167,21 +164,6 @@
                   <svg class="combo-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                 </button>
                 <div class="combo-menu mode-menu" id="modeMenu" role="listbox" aria-label="حالت ایجنت" hidden></div>
-              </div>
-
-              <div class="combo combo-model" id="modelCombo">
-                <button class="combo-btn combo-model-btn" id="modelBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelMenu" title="انتخاب مدل">
-                  <span id="composerModelName" dir="ltr">—</span>
-                  <svg class="combo-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-                </button>
-                <div class="combo-menu model-menu" id="modelMenu" aria-label="انتخاب مدل" hidden>
-                  <div class="combo-menu-head">انتخاب مدل</div>
-                  <div class="combo-options" id="modelOptions" role="listbox"></div>
-                  <div class="model-custom" id="modelCustomForm">
-                    <input id="modelCustomInput" type="text" dir="ltr" placeholder="نام مدل سفارشی…" autocomplete="off" spellcheck="false" aria-label="نام مدل سفارشی">
-                    <button id="modelCustomApplyBtn" type="button">اعمال</button>
-                  </div>
-                </div>
               </div>
 
               <button class="send-btn stop-btn" id="stopBtn" type="button" aria-label="توقف" title="توقف نوبت جاری" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
@@ -240,7 +222,7 @@
             <li><code>/compact</code><span>خلاصه‌کردن پیام‌های قدیمی و آزادکردن زمینه</span></li>
             <li><code>/new</code><span>شروع یک گفتگوی تازه</span></li>
             <li><code>/clear</code><span>پاک‌کردن گفتگوی فعال</span></li>
-            <li><code>/settings</code><span>تغییر آدرس سرویس، مدل، کلید API، قوانین، قلاب‌ها و سرورهای MCP</span></li>
+            <li><code>/settings</code><span>ارائه‌دهنده‌ها، قوانین مجوز، قلاب‌ها و سرورهای MCP</span></li>
             <li><code>/checkpoints</code><span>نمایش نقطه‌های بازگشت این گفتگو در پنل کناری</span></li>
             <li><code>/help</code><span>بازکردن همین راهنما</span></li>
             <li><code>/exit</code><span>راهنمای بستن Web UI</span></li>
@@ -266,8 +248,12 @@
     </div>
   </dialog>
 
+  <button class="settings-gear-btn" id="settingsGearBtn" type="button" aria-label="تنظیمات" title="تنظیمات">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>
+  </button>
+
   <dialog class="settings-dialog settings-dialog-wide" id="settingsDialog" aria-labelledby="settingsTitle">
-    <form class="settings-card" id="settingsForm" novalidate>
+    <div class="settings-card" id="settingsCard">
       <div class="settings-head">
         <div>
           <span class="help-kicker">اتصال به مدل و تنظیمات پروژه</span>
@@ -277,63 +263,101 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
-      <div class="settings-body">
-        <p class="settings-intro">آدرس سرویس، نام مدل و کلید API را همین‌جا تغییر دهید؛ هر سرویس سازگار با OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) قابل استفاده است. تغییرات بلافاصله برای گفتگوهای بعدی اعمال و به‌صورت محلی روی همین دستگاه ذخیره می‌شود.</p>
-        <label class="field">
-          <span>آدرس سرویس (Base URL)</span>
-          <input id="settingsBaseUrl" name="base_url" type="url" dir="ltr" required placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false">
-          <small>پیش‌فرض: <span dir="ltr">https://api.openai.com/v1</span> — آدرس پایهٔ سرویس سازگار با OpenAI را وارد کنید.</small>
-        </label>
-        <label class="field">
-          <span>نام مدل</span>
-          <input id="settingsModel" name="model" type="text" dir="ltr" required placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false">
-        </label>
-        <label class="field">
-          <span>کلید API</span>
-          <input id="settingsApiKey" name="api_key" type="password" dir="ltr" placeholder="کلید جدید (اختیاری)" autocomplete="new-password" spellcheck="false">
-          <small id="settingsKeyStatus">—</small>
-        </label>
-        <label class="check-field" id="clearApiKeyWrap" hidden>
-          <input id="settingsClearKey" type="checkbox">
-          <span>حذف کلید ذخیره‌شده</span>
-        </label>
-        <div class="settings-error" id="settingsError" role="alert" hidden></div>
+      <div class="settings-layout">
+        <nav class="settings-menu" aria-label="بخش‌های تنظیمات">
+          <button class="settings-menu-item is-active" type="button" data-settings-menu="connection">اتصال</button>
+          <button class="settings-menu-item" type="button" data-settings-menu="rules">قوانین مجوز</button>
+          <button class="settings-menu-item" type="button" data-settings-menu="hooks">قلاب‌ها</button>
+          <button class="settings-menu-item" type="button" data-settings-menu="mcp">سرورهای MCP</button>
+        </nav>
+        <div class="settings-content">
+          <section class="settings-section" data-settings-section="connection" aria-labelledby="connectionTitle">
+            <h3 id="connectionTitle">ارائه‌دهنده‌ها</h3>
+            <p class="settings-intro">چند ارائه‌دهندهٔ سازگار با OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) نگه دارید و یکی را فعال کنید؛ نوبت‌های بعدی در رابط وب و ترمینال با ارائه‌دهندهٔ فعال اجرا می‌شوند. کلیدها فقط روی همین دستگاه ذخیره می‌شوند و هرگز کامل به مرورگر برگردانده نمی‌شوند.</p>
+            <div class="provider-list" id="providerList"></div>
+            <button class="btn btn-ghost btn-sm" id="addProviderBtn" type="button">+ افزودن ارائه‌دهنده</button>
+            <form class="provider-editor" id="providerEditor" novalidate hidden>
+              <h4 id="providerEditorTitle">ارائه‌دهندهٔ جدید</h4>
+              <label class="field">
+                <span>نام ارائه‌دهنده</span>
+                <input id="providerName" type="text" placeholder="مثلاً GapGPT" autocomplete="off" spellcheck="false">
+              </label>
+              <label class="field">
+                <span>آدرس سرویس (Base URL)</span>
+                <input id="providerBaseUrl" type="url" dir="ltr" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false">
+                <small>آدرس پایهٔ سرویس سازگار با OpenAI را وارد کنید.</small>
+              </label>
+              <label class="field">
+                <span>نام مدل</span>
+                <input id="providerModel" type="text" dir="ltr" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false">
+              </label>
+              <label class="field">
+                <span>کلید API</span>
+                <input id="providerApiKey" type="password" dir="ltr" placeholder="کلید جدید (اختیاری)" autocomplete="new-password" spellcheck="false">
+                <small id="providerKeyStatus">—</small>
+              </label>
+              <label class="check-field" id="clearProviderKeyWrap" hidden>
+                <input id="providerClearKey" type="checkbox">
+                <span>حذف کلید ذخیره‌شده</span>
+              </label>
+              <label class="check-field">
+                <input id="providerMakeActive" type="checkbox">
+                <span>پس از ذخیره، ارائه‌دهندهٔ فعال شود</span>
+              </label>
+              <div class="settings-error" id="providerError" role="alert" hidden></div>
+              <div class="provider-editor-actions">
+                <button class="btn btn-settings-cancel" id="cancelProviderEditBtn" type="button">انصراف</button>
+                <button class="btn btn-settings-save" id="saveProviderBtn" type="submit">ذخیرهٔ ارائه‌دهنده</button>
+              </div>
+            </form>
+          </section>
 
-        <section class="project-settings" aria-labelledby="projectSettingsTitle">
-          <h3 id="projectSettingsTitle">قوانین مجوز، قلاب‌ها و سرورهای MCP پروژه</h3>
-          <p class="settings-intro">این بخش در فایل <code dir="ltr">.devagent/settings.json</code> داخل همین پروژه ذخیره می‌شود و در ترمینال (CLI) هم همان اعمال می‌شود؛ نیازی به ویرایش دستی فایل نیست. <span id="projectSettingsStatus"></span></p>
+          <section class="settings-section" data-settings-section="rules" aria-labelledby="rulesTitle" hidden>
+            <h3 id="rulesTitle">قوانین مجوز</h3>
+            <p class="settings-intro">این بخش در فایل <code dir="ltr">.devagent/settings.json</code> داخل همین پروژه ذخیره می‌شود و در ترمینال (CLI) هم همان اعمال می‌شود؛ نیازی به ویرایش دستی فایل نیست. <span class="project-settings-status"></span></p>
+            <p class="settings-intro">هر قانون یک اثر دارد: <b>اجازه</b>، <b>بپرس</b> یا <b>رد کن</b>. الگو نمونه: <code dir="ltr">Bash(npm test:*)</code>، <code dir="ltr">Bash(git status)</code>، <code dir="ltr">Edit(src/**)</code>، <code dir="ltr">Read(.env)</code>، <code dir="ltr">mcp__files__*</code>. «رد کن» بر «اجازه» و «بپرس» بر «همیشه اجازه بده» مقدم است. قانون «اجازه» هرگز فایل حساس (مثل <code dir="ltr">.env</code>) یا بیرون پروژه را بی‌پرسش آزاد نمی‌کند و دستورهای خطرناک و اسرار بیرون پروژه همیشه رد می‌شوند.</p>
+            <div class="rule-list" id="ruleList"></div>
+            <button class="btn btn-ghost btn-sm" id="addRuleBtn" type="button">+ افزودن قانون</button>
+            <div class="settings-error project-settings-error" role="alert" hidden></div>
+            <div class="project-settings-actions">
+              <button class="btn btn-settings-save save-project-settings-btn" type="button">ذخیرهٔ تنظیمات پروژه</button>
+            </div>
+          </section>
 
-          <h4>قوانین مجوز</h4>
-          <p class="settings-intro">هر قانون یک اثر دارد: <b>اجازه</b>، <b>بپرس</b> یا <b>رد کن</b>. الگو نمونه: <code dir="ltr">Bash(npm test:*)</code>، <code dir="ltr">Bash(git status)</code>، <code dir="ltr">Edit(src/**)</code>، <code dir="ltr">Read(.env)</code>، <code dir="ltr">mcp__files__*</code>. «رد کن» بر «اجازه» و «بپرس» بر «همیشه اجازه بده» مقدم است. قانون «اجازه» هرگز فایل حساس (مثل <code dir="ltr">.env</code>) یا بیرون پروژه را بی‌پرسش آزاد نمی‌کند و دستورهای خطرناک و اسرار بیرون پروژه همیشه رد می‌شوند.</p>
-          <div class="rule-list" id="ruleList"></div>
-          <button class="btn btn-ghost btn-sm" id="addRuleBtn" type="button">+ افزودن قانون</button>
+          <section class="settings-section" data-settings-section="hooks" aria-labelledby="hooksTitle" hidden>
+            <h3 id="hooksTitle">قلاب‌ها</h3>
+            <p class="settings-intro">قلاب‌ها در فایل <code dir="ltr">.devagent/settings.json</code> داخل همین پروژه ذخیره می‌شوند و در ترمینال (CLI) هم همان اعمال می‌شوند. <span class="project-settings-status"></span></p>
+            <h4>قلاب پیش از ابزار (<code dir="ltr">pre_tool</code>)</h4>
+            <p class="settings-intro">دستور در پوشهٔ پروژه اجرا می‌شود و زمینه به‌صورت JSON روی ورودی استاندارد می‌گیرد؛ کلیدهای API و رازها از محیط آن حذف می‌شوند. خروج غیرصفر، اجرای ابزار را متوقف می‌کند و دلیلش به مدل گفته می‌شود. تطبیق‌دهنده نام ابزار است، مثل <code dir="ltr">run_bash</code> یا <code dir="ltr">Edit|Write</code> یا <code dir="ltr">*</code>.</p>
+            <div class="hook-list" id="preHookList"></div>
+            <button class="btn btn-ghost btn-sm" id="addPreHookBtn" type="button">+ افزودن قلاب پیش از ابزار</button>
+            <h4>قلاب پس از ابزار (<code dir="ltr">post_tool</code>)</h4>
+            <p class="settings-intro">پس از اجرای ابزار اجرا می‌شود و خروجی‌اش به نتیجه‌ای که مدل می‌بیند افزوده می‌شود؛ خطای آن ابزار را برنمی‌گرداند.</p>
+            <div class="hook-list" id="postHookList"></div>
+            <button class="btn btn-ghost btn-sm" id="addPostHookBtn" type="button">+ افزودن قلاب پس از ابزار</button>
+            <div class="settings-error project-settings-error" role="alert" hidden></div>
+            <div class="project-settings-actions">
+              <button class="btn btn-settings-save save-project-settings-btn" type="button">ذخیرهٔ تنظیمات پروژه</button>
+            </div>
+          </section>
 
-          <h4>قلاب پیش از ابزار (<code dir="ltr">pre_tool</code>)</h4>
-          <p class="settings-intro">دستور در پوشهٔ پروژه اجرا می‌شود و زمینه به‌صورت JSON روی ورودی استاندارد می‌گیرد؛ کلیدهای API و رازها از محیط آن حذف می‌شوند. خروج غیرصفر، اجرای ابزار را متوقف می‌کند و دلیلش به مدل گفته می‌شود. تطبیق‌دهنده نام ابزار است، مثل <code dir="ltr">run_bash</code> یا <code dir="ltr">Edit|Write</code> یا <code dir="ltr">*</code>.</p>
-          <div class="hook-list" id="preHookList"></div>
-          <button class="btn btn-ghost btn-sm" id="addPreHookBtn" type="button">+ افزودن قلاب پیش از ابزار</button>
-
-          <h4>قلاب پس از ابزار (<code dir="ltr">post_tool</code>)</h4>
-          <p class="settings-intro">پس از اجرای ابزار اجرا می‌شود و خروجی‌اش به نتیجه‌ای که مدل می‌بیند افزوده می‌شود؛ خطای آن ابزار را برنمی‌گرداند.</p>
-          <div class="hook-list" id="postHookList"></div>
-          <button class="btn btn-ghost btn-sm" id="addPostHookBtn" type="button">+ افزودن قلاب پس از ابزار</button>
-
-          <h4>سرورهای MCP</h4>
-          <p class="settings-intro">سرور ابزار بیرونی: یا دستور محلی (stdio) مثل <code dir="ltr">npx -y @modelcontextprotocol/server-filesystem .</code> یا آدرس HTTP. ابزارهایش با نام <code dir="ltr">mcp__&lt;server&gt;__&lt;tool&gt;</code> به مدل می‌رسند و پیش از هر فراخوانی مجوز می‌خواهند، مگر قانون «اجازه» برایشان بگذارید؛ در حالت برنامه‌ریز و بازبینی در دسترس نیستند. آرگومان‌ها هر کدام در یک خط و متغیرها/هدرها به‌صورت <code dir="ltr">KEY=value</code> در هر خط؛ مقدار می‌تواند <code dir="ltr">${VAR}</code> باشد تا راز در فایل نوشته نشود. کلید API خود برنامه به سرور stdio داده نمی‌شود، مگر صریحاً در متغیرهایش بگذارید. پس از ذخیره، اتصال همان‌جا آزموده و وضعیتش زیر هر سرور دیده می‌شود.</p>
-          <div class="mcp-list" id="mcpList"></div>
-          <button class="btn btn-ghost btn-sm" id="addMcpBtn" type="button">+ افزودن سرور MCP</button>
-
-          <div class="settings-error" id="projectSettingsError" role="alert" hidden></div>
-          <div class="project-settings-actions">
-            <button class="btn btn-settings-save" id="saveProjectSettingsBtn" type="button">ذخیرهٔ تنظیمات پروژه</button>
-          </div>
-        </section>
+          <section class="settings-section" data-settings-section="mcp" aria-labelledby="mcpTitle" hidden>
+            <h3 id="mcpTitle">سرورهای MCP</h3>
+            <p class="settings-intro">سرورها در فایل <code dir="ltr">.devagent/settings.json</code> داخل همین پروژه ذخیره می‌شوند و در ترمینال (CLI) هم همان اعمال می‌شوند. <span class="project-settings-status"></span></p>
+            <p class="settings-intro">سرور ابزار بیرونی: یا دستور محلی (stdio) مثل <code dir="ltr">npx -y @modelcontextprotocol/server-filesystem .</code> یا آدرس HTTP. ابزارهایش با نام <code dir="ltr">mcp__&lt;server&gt;__&lt;tool&gt;</code> به مدل می‌رسند و پیش از هر فراخوانی مجوز می‌خواهند، مگر قانون «اجازه» برایشان بگذارید؛ در حالت برنامه‌ریز و بازبینی در دسترس نیستند. آرگومان‌ها هر کدام در یک خط و متغیرها/هدرها به‌صورت <code dir="ltr">KEY=value</code> در هر خط؛ مقدار می‌تواند <code dir="ltr">${VAR}</code> باشد تا راز در فایل نوشته نشود. کلید API خود برنامه به سرور stdio داده نمی‌شود، مگر صریحاً در متغیرهایش بگذارید. پس از ذخیره، اتصال همان‌جا آزموده و وضعیتش زیر هر سرور دیده می‌شود.</p>
+            <div class="mcp-list" id="mcpList"></div>
+            <button class="btn btn-ghost btn-sm" id="addMcpBtn" type="button">+ افزودن سرور MCP</button>
+            <div class="settings-error project-settings-error" role="alert" hidden></div>
+            <div class="project-settings-actions">
+              <button class="btn btn-settings-save save-project-settings-btn" type="button">ذخیرهٔ تنظیمات پروژه</button>
+            </div>
+          </section>
+        </div>
       </div>
       <div class="settings-actions">
-        <button class="btn btn-settings-cancel" id="cancelSettingsBtn" type="button">انصراف</button>
-        <button class="btn btn-settings-save" id="saveSettingsBtn" type="submit">ذخیرهٔ تنظیمات</button>
+        <button class="btn btn-settings-cancel" id="cancelSettingsBtn" type="button">بستن</button>
       </div>
-    </form>
+    </div>
   </dialog>
 
   <dialog class="settings-dialog" id="cwdDialog" aria-labelledby="cwdTitle">
