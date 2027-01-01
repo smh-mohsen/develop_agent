@@ -178,9 +178,9 @@ def test_web_endpoints_and_panel_markup(clean_manager, tmp_path,
     assert "فرایندهای پس‌زمینه" in markup
     # Collapsed left pill tab carries its own running-count badge, so a
     # hidden panel still signals a live background process.
-    assert 'id="backgroundSidebarBadge"' in markup
-    assert markup.index('id="toggleLeftSidebarBtn"') < \
-        markup.index('id="backgroundSidebarBadge"')
+    assert 'id="backgroundTabBadge"' in markup
+    assert markup.index('id="leftTabBackground"') < \
+        markup.index('id="backgroundTabBadge"')
     with open(webui.STATIC_ROOT + "/app.js", encoding="utf-8") as fh:
         js = fh.read()
     assert "/api/background" in js and "/api/background/stop" in js
@@ -202,7 +202,7 @@ def test_web_endpoints_and_panel_markup(clean_manager, tmp_path,
     with open(webui.STATIC_ROOT + "/app.css", encoding="utf-8") as fh:
         css = fh.read()
     assert ".bg-strip-badge" in css and "@keyframes bg-badge-pulse" in css
-    assert ".left-tab-badge-bg" in css
+    assert ".left-edge-tab-bg" in css
     assert ".toast-action" in css
 
 

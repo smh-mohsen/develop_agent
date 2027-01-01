@@ -1382,13 +1382,14 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     # Both sidebars collapse/expand with persisted state, toggled by
     # vertical header strips carrying their titles.
     assert 'id="toggleRightSidebarBtn"' in html
-    assert 'id="toggleLeftSidebarBtn"' in html
-    assert "sidebar-strip-right" in html and "sidebar-strip-left" in html
+    assert "sidebar-strip-right" in html
+    assert 'class="left-edge-tabs"' in html
     assert "تاریخچهٔ گفتگوها" in html
     assert "writing-mode: vertical-rl" in css
     # Strips live at the shell edges, not in the topbar.
     assert html.index('id="toggleRightSidebarBtn"') < html.index('id="sidebar"')
-    assert html.index('id="filesSidebar"') < html.index('id="toggleLeftSidebarBtn"')
+    # Edge tabs sit outside, after the sidebar at the shell edge.
+    assert html.index('id="filesSidebar"') < html.index('class="left-edge-tabs"')
     assert "devagent-sidebars" in js
     assert "sidebar-right-collapsed" in js and "sidebar-left-collapsed" in js
     assert "body.sidebar-right-collapsed #sidebar" in css
@@ -1400,16 +1401,18 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     assert ".sidebar-left .checkpoint-list" in css
     assert "max-height: none" in css
     # New records animate in at the top; unseen count badges the strip.
-    assert 'id="filesSidebarBadge"' in html
+    assert 'id="filesTabBadge"' in html
     assert "setCheckpoints" in js and "unseenCheckpointCount" in js
-    # Left sidebar tabs: two rounded pills side by side switching panels.
-    assert 'class="left-tabs"' in html and 'role="tablist"' in html
+    # Left edge tabs: two vertical pills stacked outside the sidebar.
+    assert 'class="left-edge-tabs"' in html and 'role="tablist"' in html
+    assert 'class="left-tabs"' not in html
     assert 'id="leftTabFiles"' in html and 'id="leftTabBackground"' in html
     assert 'data-left-tab="files"' in html
     assert 'data-left-tab="background"' in html
     assert 'id="leftPanelFiles"' in html and 'id="leftPanelBackground"' in html
     assert 'id="filesTabBadge"' in html and 'id="backgroundTabBadge"' in html
-    assert ".left-tabs" in css and ".left-tab.is-active" in css
+    assert ".left-edge-tabs" in css and ".left-edge-tab.is-active" in css
+    assert "flex-direction: column" in css
     assert "border-radius: 999px" in css
     assert "selectLeftTab" in js and "leftTab" in js
     assert "filesTabVisible" in js
