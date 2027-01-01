@@ -8,6 +8,7 @@ import subprocess
 
 from ..llm import MODEL
 from .memory import load_project_memory
+from ..skills import skills_prompt
 
 IDENTITY = """You are devagent, a coding agent that lives in the user's terminal.
 You help the user understand, change, and verify code in their project.
@@ -123,8 +124,15 @@ def build_system_prompt(root=None, memory_start=None):
     gs = git_status(cwd) if root else git_status()
     if gs:
         parts.append(f"# Git status\n{gs}")  # 3. dynamic git
-    project = load_project_memory(memory_start or cwd) \
+    start = memory_start or cwd
+    project = load_project_memory(start) \
         if (root or memory_start) else load_project_memory()
     if project:
         parts.append(project)
+    # Skill names + descriptions only; bodies load on demand via the
+    # skill tool. Read from the main tree, like the instructions.
+    skills = skills_prompt(start) if (root or memory_start) \
+        else skills_prompt()
+    if skills:
+        parts.append(skills)
     return "\n\n".join(parts)
