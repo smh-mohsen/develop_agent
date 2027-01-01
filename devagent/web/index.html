@@ -152,6 +152,11 @@
 
               <button class="combo-btn" id="promptTemplatesBtn" type="button" title="قالب‌های آمادهٔ پرامپت">پرامپت‌ها</button>
 
+              <button class="composer-icon-btn mic-btn" id="micBtn" type="button" aria-label="ورودی صوتی فارسی" aria-pressed="false" title="ورودی صوتی فارسی" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+              </button>
+              <span class="voice-status" id="voiceStatus" role="status" aria-live="polite" hidden></span>
+
               <button class="send-btn stop-btn" id="stopBtn" type="button" aria-label="توقف" title="توقف نوبت جاری" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
               <button class="send-btn" id="sendBtn" type="submit" aria-label="ارسال پیام" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
@@ -383,6 +388,12 @@
                 <input id="maxParallelSubagents" type="number" min="1" max="10" step="1" inputmode="numeric" dir="ltr">
                 <small>بین ۱ تا ۱۰؛ پیش‌فرض ۴. عدد بیشتر کارهای مستقل را سریع‌تر می‌کند، ولی مصرف توکن را هم بیشتر می‌کند. از نوبت بعدی در رابط وب و ترمینال اعمال می‌شود.</small>
               </label>
+              <h4>ورودی صوتی فارسی (روی دستگاه)</h4>
+              <div class="voice-settings">
+                <p class="settings-intro">تشخیص گفتار فارسی با مدل <span dir="ltr">TinyASR</span> کاملاً داخل همین مرورگر و روی دستگاه شما انجام می‌شود؛ صدا هرگز از دستگاه بیرون نمی‌رود و به سرور devagent یا هیچ سرویس دیگری فرستاده نمی‌شود. مدل فقط بار اول، پس از تأیید شما، مستقیم از <span dir="ltr">Hugging Face</span> دانلود می‌شود (مجموعاً حدود ۳۷٫۸ مگابایت) و در حافظهٔ کش مرورگر می‌ماند تا دفعات بعد دانلودی در کار نباشد.</p>
+                <p class="voice-model-status" id="voiceModelStatus" role="status">وضعیت مدل صوتی: در حال بررسی…</p>
+                <button class="btn btn-ghost btn-sm voice-model-delete" id="deleteVoiceModelBtn" type="button" hidden>حذف مدل دانلودشده از کش مرورگر</button>
+              </div>
               <div class="settings-error" id="generalSettingsError" role="alert" hidden></div>
               <div class="provider-editor-actions">
                 <button class="btn btn-settings-save" id="saveGeneralSettingsBtn" type="submit">ذخیرهٔ تنظیمات عمومی</button>
@@ -532,6 +543,33 @@
         <button class="btn btn-settings-save" id="saveCwdBtn" type="submit">تغییر پوشه</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="settings-dialog voice-dialog" id="voiceConsentDialog" aria-labelledby="voiceConsentTitle">
+    <div class="settings-card">
+      <div class="settings-head">
+        <div>
+          <span class="help-kicker">ورودی صوتی فارسی</span>
+          <h2 id="voiceConsentTitle">دانلود مدل تشخیص گفتار روی دستگاه</h2>
+        </div>
+        <button class="icon-btn" id="closeVoiceConsentBtn" type="button" aria-label="بستن">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="settings-body">
+        <p class="settings-intro">برای ورودی صوتی، مدل فارسی <span dir="ltr">TinyASR</span> یک بار مستقیم از <span dir="ltr">Hugging Face</span> دانلود می‌شود: مجموعاً حدود <b>۳۷٫۸ مگابایت</b> (مدل فارسی حدود ۳۵٫۸ مگابایت + مدل تشخیص سکوت حدود ۱٫۹ مگابایت). پس از دانلود، مدل در کش همین مرورگر می‌ماند و دفعات بعد دانلود نمی‌شود.</p>
+        <p class="settings-intro">تشخیص گفتار کاملاً روی دستگاه شما انجام می‌شود؛ صدای شما هرگز از دستگاه بیرون نمی‌رود. متن شنیده‌شده داخل کادر پیام می‌نشیند تا پیش از ارسال ویرایشش کنید و چیزی خودکار ارسال نمی‌شود.</p>
+        <div class="voice-download" id="voiceDownloadProgressWrap" hidden>
+          <progress class="voice-download-bar" id="voiceDownloadProgress" max="100" value="0"></progress>
+          <span class="voice-download-percent" id="voiceDownloadPercent">۰٪</span>
+        </div>
+        <div class="settings-error" id="voiceConsentError" role="alert" hidden></div>
+      </div>
+      <div class="settings-actions">
+        <button class="btn btn-settings-cancel" id="cancelVoiceConsentBtn" type="button">انصراف</button>
+        <button class="btn btn-settings-save" id="confirmVoiceDownloadBtn" type="button">دانلود مدل و شروع ضبط</button>
+      </div>
+    </div>
   </dialog>
 
   <script src="/static/app.js"></script>

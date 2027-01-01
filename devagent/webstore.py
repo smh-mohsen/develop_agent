@@ -430,6 +430,15 @@ def set_max_parallel_subagents(state_dir, value):
     return save_settings(state_dir, settings, _apply_legacy=False)
 
 
+def set_general_settings(state_dir, max_parallel_subagents=None):
+    """Save general settings fields that were provided."""
+    settings = load_settings(state_dir)
+    if max_parallel_subagents is not None:
+        settings[MAX_PARALLEL_SUBAGENTS_KEY] = \
+            validate_max_parallel_subagents(max_parallel_subagents)
+    return save_settings(state_dir, settings, _apply_legacy=False)
+
+
 def save_prompt_templates(state_dir, templates):
     """Replace the user prompt templates; return saved settings."""
     settings = load_settings(state_dir)
