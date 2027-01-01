@@ -20,13 +20,16 @@
     contextMeter: $("contextMeter"),
     meterSystem: $("meterSystem"),
     meterConversation: $("meterConversation"),
+    meterTools: $("meterTools"),
     meterMarker: $("meterMarker"),
     ctxSystem: $("ctxSystem"),
     ctxConversation: $("ctxConversation"),
+    ctxTools: $("ctxTools"),
     ctxMessages: $("ctxMessages"),
     ctxThreshold: $("ctxThreshold"),
     ctxBarSystem: $("ctxBarSystem"),
     ctxBarConversation: $("ctxBarConversation"),
+    ctxBarTools: $("ctxBarTools"),
     ctxBarPercent: $("ctxBarPercent"),
     refreshContextBtn: $("refreshContextBtn"),
     compactBtn: $("compactBtn"),
@@ -137,7 +140,7 @@
     attachments: [],
     timeline: [],
     pendingPermission: null,
-    context: { system: 0, conversation: 0, total: 0, messages: 0, window: 128000, compact_at: 100000 },
+    context: { system: 0, tools: 0, conversation: 0, total: 0, messages: 0, window: 128000, compact_at: 100000 },
   };
 
   const AGENT_MODES = [
@@ -420,6 +423,7 @@
     const compactAt = Number(ctx.compact_at) || 0;
     const clamp = (v) => Math.max(0, Math.min(100, v));
     const sysPct = clamp((100 * (Number(ctx.system) || 0)) / windowSize);
+    const toolsPct = clamp((100 * (Number(ctx.tools) || 0)) / windowSize);
     const convPct = clamp((100 * (Number(ctx.conversation) || 0)) / windowSize);
     const pct = (100 * total) / windowSize;
 
@@ -427,12 +431,15 @@
     els.ctxMax.textContent = faNum(windowSize);
     els.ctxPercent.textContent = `${faNum(Math.round(pct))}٪`;
     els.meterSystem.style.width = `${sysPct}%`;
+    if (els.meterTools) els.meterTools.style.width = `${toolsPct}%`;
     els.meterConversation.style.width = `${convPct}%`;
     if (els.ctxBarSystem) els.ctxBarSystem.style.width = `${sysPct}%`;
+    if (els.ctxBarTools) els.ctxBarTools.style.width = `${toolsPct}%`;
     if (els.ctxBarConversation) els.ctxBarConversation.style.width = `${convPct}%`;
     if (els.ctxBarPercent) els.ctxBarPercent.textContent = `${faNum(Math.round(pct))}٪`;
     els.meterMarker.style.setProperty("inset-inline-start", `${clamp((100 * compactAt) / windowSize)}%`);
     els.ctxSystem.textContent = faNum(ctx.system || 0);
+    if (els.ctxTools) els.ctxTools.textContent = faNum(ctx.tools || 0);
     els.ctxConversation.textContent = faNum(ctx.conversation || 0);
     els.ctxMessages.textContent = `${faNum(ctx.messages || 0)} پیام`;
     els.ctxThreshold.textContent = `فشرده‌سازی خودکار در ${faNum(compactAt)}`;
