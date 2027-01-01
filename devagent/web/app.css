@@ -3781,3 +3781,49 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
   background: rgba(0,0,0,0.28); border-radius: 9px; padding: 7px 9px;
   color: var(--forest-ink);
 }
+
+/* Running-background signal on the collapsed left pill tab: the panel
+   itself is hidden then, so the count badge + pulse are the signal. */
+.bg-strip-badge {
+  background: var(--emerald, #0f9d76);
+  box-shadow: 0 6px 16px -6px rgba(15, 157, 118, 0.95);
+}
+.sidebar-strip-left.has-running-bg {
+  border-color: color-mix(in srgb, var(--emerald, #0f9d76) 55%, rgba(255,255,255,0.12));
+  color: #d9fff2;
+}
+.sidebar-strip-left.bg-badge-pulse .bg-strip-badge {
+  animation: bg-badge-pulse 0.65s ease-in-out 4;
+}
+.sidebar-strip-left.bg-badge-pulse {
+  animation: bg-strip-pulse 0.65s ease-in-out 4;
+}
+@keyframes bg-badge-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.35); }
+}
+@keyframes bg-strip-pulse {
+  0%, 100% { box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.7); }
+  50% { box-shadow: 0 0 0 6px rgba(15, 157, 118, 0.22), 0 10px 24px -14px rgba(0, 0, 0, 0.7); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-strip-left.bg-badge-pulse,
+  .sidebar-strip-left.bg-badge-pulse .bg-strip-badge { animation: none; }
+}
+
+/* Toast with an action (e.g. open the background panel). */
+.toast { display: flex; align-items: center; gap: 10px; }
+.toast-message { flex: 1; }
+.toast-action {
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  border-radius: 999px;
+  padding: 3px 12px;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.toast-action:hover { background: rgba(255, 255, 255, 0.26); }

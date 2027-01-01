@@ -15,6 +15,7 @@
     toggleLeftSidebarBtn: $("toggleLeftSidebarBtn"),
     filesSidebar: $("filesSidebar"),
     filesSidebarBadge: $("filesSidebarBadge"),
+    backgroundSidebarBadge: $("backgroundSidebarBadge"),
     versionText: $("versionText"),
     ctxTotal: $("ctxTotal"),
     ctxMax: $("ctxMax"),
@@ -141,6 +142,8 @@
     checkpoints: [],
     backgroundProcesses: [],
     bgOpenOutputs: {},
+    backgroundLoaded: false,
+    knownRunningBackgroundIds: new Set(),
     seenCheckpointIds: null,
     freshCheckpointIds: new Set(),
     unseenCheckpointCount: 0,
@@ -202,14 +205,25 @@
   const div = (className, text) => el("div", className, text);
   const span = (className, text) => el("span", className, text);
 
-  function toast(message, tone = "info", duration = 3800) {
+  function toast(message, tone = "info", duration = 3800, action = null) {
     const last = els.toastRegion.lastElementChild;
     if (last && !last.classList.contains("is-leaving")
-        && last.textContent === message && last.dataset.tone === tone) {
+        && last.dataset.message === message && last.dataset.tone === tone) {
       return;
     }
-    const node = div("toast", message);
+    const node = div("toast");
+    node.dataset.message = message;
     node.dataset.tone = tone;
+    node.appendChild(span("toast-message", message));
+    if (action && action.label && typeof action.onClick === "function") {
+      const actionBtn = el("button", "toast-action", action.label);
+      actionBtn.type = "button";
+      actionBtn.addEventListener("click", () => {
+        action.onClick();
+        node.remove();
+      });
+      node.appendChild(actionBtn);
+    }
     node.setAttribute("role", tone === "error" ? "alert" : "status");
     els.toastRegion.appendChild(node);
     while (els.toastRegion.children.length > 3) {
@@ -320,6 +334,7 @@
         touchActiveChat();
         updateComposer();
         if (ev.checkpoints) setCheckpoints(ev.checkpoints, true);
+        refreshBackground();
         renderTyping();
         break;
       case "turn_error":
@@ -327,6 +342,7 @@
         state.busy = false;
         if (ev.context) updateContext(ev.context);
         if (ev.checkpoints) setCheckpoints(ev.checkpoints, true);
+        refreshBackground();
         touchActiveChat();
         updateComposer();
         renderTyping();
@@ -1346,6 +1362,73 @@
   // Background processes (dev servers / watchers)
   // ------------------------------------------------------------------
 
+  let bgBadgePulseTimer = null;
+
+  function updateBackgroundBadge(pulse = false) {
+    const running = (Array.isArray(state.backgroundProcesses)
+      ? state.backgroundProcesses : []).filter((x) => x.running).length;
+    const visible = leftSidebarVisible();
+    if (els.backgroundSidebarBadge) {
+      els.backgroundSidebarBadge.hidden = running <= 0 || visible;
+      els.backgroundSidebarBadge.textContent = faNum(running);
+      els.backgroundSidebarBadge.title = running
+        ? `${faNum(running)} فرایند پس‌زمینه در حال اجرا` : "";
+      els.backgroundSidebarBadge.setAttribute("aria-label",
+        els.backgroundSidebarBadge.title);
+    }
+    if (els.toggleLeftSidebarBtn) {
+      els.toggleLeftSidebarBtn.classList.toggle(
+        "has-running-bg", running > 0 && !visible);
+      els.toggleLeftSidebarBtn.title = running > 0 && !visible
+        ? `فایل‌های تغییرکرده · ${faNum(running)} فرایند پس‌زمینه در حال اجرا`
+        : "فایل‌های تغییرکرده";
+      if (pulse && running > 0 && !visible) {
+        els.toggleLeftSidebarBtn.classList.remove("bg-badge-pulse");
+        // Restart the animation even if a previous pulse just ran.
+        void els.toggleLeftSidebarBtn.offsetWidth;
+        els.toggleLeftSidebarBtn.classList.add("bg-badge-pulse");
+        if (bgBadgePulseTimer) window.clearTimeout(bgBadgePulseTimer);
+        bgBadgePulseTimer = window.setTimeout(() => {
+          els.toggleLeftSidebarBtn.classList.remove("bg-badge-pulse");
+        }, 2600);
+      }
+    }
+    return running;
+  }
+
+  function openBackgroundPanel() {
+    showFilesSidebar();
+    const section = document.querySelector(".side-section-bg");
+    if (section && typeof section.scrollIntoView === "function") {
+      section.scrollIntoView({ block: "start", behavior: "smooth" });
+    }
+    refreshBackground();
+  }
+
+  // Single entry point for process lists (polling, stop, manual
+  // refresh): keeps the collapsed-strip badge in sync and announces
+  // processes that started while the left sidebar was hidden. The
+  // first load only seeds known ids, so an already-running process
+  // shows its badge without a toast.
+  function setBackgroundProcesses(list) {
+    const next = Array.isArray(list) ? list : [];
+    const runningIds = next.filter((x) => x.running).map((x) => x.id);
+    const fresh = state.backgroundLoaded
+      ? runningIds.filter((id) => !state.knownRunningBackgroundIds.has(id))
+      : [];
+    state.backgroundProcesses = next;
+    state.knownRunningBackgroundIds = new Set(runningIds);
+    state.backgroundLoaded = true;
+    renderBackground();
+    if (fresh.length && !leftSidebarVisible()) {
+      updateBackgroundBadge(true);
+      toast(
+        `فرایند پس‌زمینه ${fresh.join("، ")} شروع شد و در حال اجراست.`,
+        "good", 7000,
+        { label: "مشاهده پنل", onClick: openBackgroundPanel });
+    }
+  }
+
   function renderBackground() {
     if (!els.backgroundList) return;
     const procs = Array.isArray(state.backgroundProcesses)
@@ -1356,6 +1439,7 @@
       els.bgRunningCount.textContent = running
         ? `${faNum(running)} در حال اجرا` : "";
     }
+    updateBackgroundBadge();
     els.backgroundList.textContent = "";
     if (!procs.length) {
       els.backgroundList.appendChild(div("chat-list-empty",
@@ -1402,7 +1486,7 @@
         { headers: { Accept: "application/json" } });
       if (!res.ok) return;
       const data = await res.json().catch(() => ({}));
-      state.backgroundProcesses = data.processes || [];
+      setBackgroundProcesses(data.processes || []);
       // Keep open output views fresh while their process runs.
       for (const id of Object.keys(state.bgOpenOutputs)) {
         const proc = state.backgroundProcesses.find((x) => x.id === id);
@@ -1444,8 +1528,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || "توقف فرایند ناموفق بود.");
-      state.backgroundProcesses = data.processes || [];
-      renderBackground();
+      setBackgroundProcesses(data.processes || []);
       toast(`فرایند ${id} متوقف شد.`, "info");
     } catch (err) {
       toast(err.message || "توقف فرایند ناموفق بود.", "error");
@@ -2984,6 +3067,7 @@
   function applySidebarState() {
     document.body.classList.toggle("sidebar-right-collapsed", !sidebarState.right);
     document.body.classList.toggle("sidebar-left-collapsed", !sidebarState.left);
+    updateBackgroundBadge();
     if (els.toggleRightSidebarBtn) {
       els.toggleRightSidebarBtn.setAttribute("aria-expanded",
         sidebarState.right ? "true" : "false");
@@ -3012,6 +3096,7 @@
         els.sidebarScrim.hidden = false;
         if (side === "left") clearUnseenCheckpoints();
       }
+      updateBackgroundBadge();
       return;
     }
     sidebarState[side] = !sidebarState[side];
@@ -3035,6 +3120,7 @@
     } else {
       clearUnseenCheckpoints();
     }
+    updateBackgroundBadge();
   }
 
   function openSidebar() {
@@ -3046,6 +3132,7 @@
     els.sidebar.classList.remove("open");
     if (els.filesSidebar) els.filesSidebar.classList.remove("open");
     els.sidebarScrim.hidden = true;
+    updateBackgroundBadge();
   }
 
   function openHelp() {
