@@ -14,7 +14,7 @@ import os
 from types import SimpleNamespace
 
 from . import project_settings
-from .context.budget import calibrate, count_messages
+from .context.budget import calibrate, count_context, count_messages
 from .context.compact import maybe_compact
 from .llm import client, MODEL
 from .tools import shell as shell_tool
@@ -194,7 +194,7 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
             emit("compacted", before=before_compact,
                  after=count_messages(compacted))
         messages[:] = compacted
-        estimated = count_messages(messages)
+        estimated = count_context(messages, specs)
         if step > 0:
             emit("step", step=step + 1)
         def call_model():
