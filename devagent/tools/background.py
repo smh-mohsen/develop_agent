@@ -11,6 +11,7 @@
 import atexit
 import codecs
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -20,8 +21,38 @@ MAX_BUFFER_CHARS = 100_000   # tail kept per process, in memory
 MAX_OUTPUT_CHARS = 30_000    # tail returned to the model / UI per read
 MAX_RUNNING = 20
 MAX_KEPT_EXITED = 20
-START_SETTLE_S = 0.3         # catch instant crashes in the start result
+START_SETTLE_S = 1.5         # wait for first output / instant crash, so a
+                             # server that fails to bind (or is slow to
+                             # start) is not reported as happily running
 STOP_GRACE_S = 3.0           # SIGTERM, then SIGKILL the group
+
+
+_SHELL_BUILTINS = {
+    "cd", "export", "source", ".", "alias", "set", "umask", "exec",
+    "eval", "test", "[", "[[", "true", "false", "echo", "printf", "pwd",
+    "kill", "jobs", "fg", "bg", "wait", "trap", "readonly", "local",
+    "declare", "typeset", "shift", "getopts", "read", "return", "exit",
+    "break", "continue", "for", "while", "until", "if", "case", "function",
+    "time", "command", "builtin", "let", "select", "coproc",
+}
+_SHELL_META = (";", "&&", "||", "|", "$(", "`", ">", "<", "\n", "&",
+               "(", ")", "{", "}")
+
+
+def _exec_wrapped(command):
+    """POSIX: replace the shell with the command itself when it is a
+    single simple command, so the tracked pid IS the server (accurate
+    running/exit state, signals go straight to it) instead of a shell
+    wrapper that can mask a dead or never-bound child. Compound
+    commands, env assignments and builtins keep the shell."""
+    if os.name == "nt" or any(m in command for m in _SHELL_META):
+        return command
+    first = command.split(None, 1)[0] if command.split() else ""
+    if not first or first in _SHELL_BUILTINS:
+        return command
+    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", first):
+        return command  # VAR=value cmd: exec cannot take the assignment
+    return "exec " + command
 
 
 class _Entry:
@@ -75,12 +106,20 @@ class BackgroundManager:
                         f"background_stop</tool_error>")
             self._seq += 1
             pid = f"bg{self._seq}"
+        # Unbuffered Python output: a dev server's "serving on ..." line
+        # must reach the panel at once, not sit in a pipe buffer while
+        # the user is told it is running. Explicit cwd + close_fds so
+        # the child is fully detached from the turn that started it.
+        env = dict(os.environ)
+        env["PYTHONUNBUFFERED"] = "1"
         kwargs = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                      stdin=subprocess.DEVNULL)
+                      stdin=subprocess.DEVNULL, cwd=os.getcwd(),
+                      env=env, close_fds=True)
         if os.name != "nt":
             kwargs["start_new_session"] = True  # own group: kill the tree
         try:
-            proc = subprocess.Popen(command, shell=True, **kwargs)
+            proc = subprocess.Popen(_exec_wrapped(command), shell=True,
+                                    **kwargs)
         except Exception as e:
             return f"<tool_error>could not start: {e}</tool_error>"
         entry = _Entry(pid, command, str(reason or ""), os.getcwd(), proc)
@@ -90,10 +129,23 @@ class BackgroundManager:
             self._entries[pid] = entry
             self._prune_locked()
         entry.reader.start()
-        # Give instant failures (bad command, port in use) a chance to
-        # show up in this result instead of a later poll.
+        # Wait for the first output (a server's ready line proves it
+        # bound its port) or an instant failure (bad command, port in
+        # use), instead of declaring success after a fixed blink while
+        # the child may not have bound anything yet.
         deadline = time.time() + START_SETTLE_S
+        first_output_at = None
         while time.time() < deadline and entry.running:
+            with self._lock:
+                has_output = bool(entry.buffer)
+            if has_output:
+                if first_output_at is None:
+                    first_output_at = time.time()
+                elif time.time() - first_output_at >= 0.3:
+                    # Output seen and still alive after a beat: it is
+                    # really up (a crash right after printing would
+                    # have exited inside this window).
+                    break
             time.sleep(0.02)
         return self._describe(entry, with_output=True, started=True)
 
