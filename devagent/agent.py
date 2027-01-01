@@ -202,125 +202,130 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
             pass
     specs = _specs_for_mode(mode, mcp_manager)
     overflow_retried = False
-    for step in range(MAX_STEPS):
-        if stopped():
-            raise AgentStopped("stopped by user")
-        before_compact = count_messages(messages)
-        compacted = maybe_compact(messages)
-        if compacted is not messages:
-            emit("compacted", before=before_compact,
-                 after=count_messages(compacted))
-        messages[:] = compacted
-        estimated = count_context(messages, specs)
-        if step > 0:
-            emit("step", step=step + 1)
-        def call_model():
-            if stream or on_text is not None:
-                try:
-                    resp = _call_model_streaming(messages, specs, emit,
-                                                 on_text)
-                except _StreamingRejected:
-                    return _call_model(messages, specs)
-                if not (resp["content"] or "").strip() \
-                        and not resp["tool_calls"]:
-                    # Some providers/models stream only reasoning or
-                    # nothing at all; a plain call often works. Retry
-                    # once non-streaming (reasoning is never surfaced
-                    # as the answer) and merge both usages.
-                    plain = _call_model(messages, specs)
-                    # Anchor/calibration need the last call's prompt
-                    # size, not the merged two-call usage total.
-                    plain["last_prompt_tokens"] = (
-                        plain["usage"]["prompt_tokens"]
-                        if plain["usage"] else None)
-                    plain["last_completion_tokens"] = (
-                        plain["usage"]["completion_tokens"]
-                        if plain["usage"] else None)
-                    if resp["usage"] and plain["usage"]:
-                        plain["usage"] = {
-                            k: resp["usage"][k] + plain["usage"][k]
-                            for k in plain["usage"]}
-                    elif resp["usage"]:
-                        plain["usage"] = resp["usage"]
-                    return plain
-                return resp
-            return _call_model(messages, specs)
-        try:
-            resp = call_model()
-        except Exception as e:
-            if _is_overflow(e) and not overflow_retried:
-                overflow_retried = True
-                compacted = maybe_compact(messages, force=True)
-                messages[:] = compacted
-                emit("compacted", before=estimated,
-                     after=count_messages(messages))
-                resp = call_model()  # retry exactly once
-            else:
-                raise
-        usage = resp["usage"]
-        if usage is not None:
-            last_prompt = (resp.get("last_prompt_tokens")
-                           if resp.get("last_prompt_tokens") is not None
-                           else usage["prompt_tokens"] or None)
-            last_completion = (resp.get("last_completion_tokens")
-                               if resp.get("last_completion_tokens")
-                               is not None
-                               else usage["completion_tokens"])
-            calibrate(estimated, last_prompt,
-                      messages=messages, specs=specs)
-            record_exact_usage(messages, last_prompt, last_completion)
-            if usage_out is not None:
-                for k, v in usage.items():
-                    usage_out[k] = usage_out.get(k, 0) + v
-            emit("usage", **usage)
-        else:
-            # No usage from the provider: exact size is unknown.
-            record_exact_usage(messages, None, None)
-        finish = resp["finish_reason"]
-        content = resp["content"]
-        entry = {"role": "assistant"}
-        if content is not None:
-            entry["content"] = content
-        if resp["tool_calls"]:
-            entry["tool_calls"] = [
-                {"id": c.id, "type": "function",
-                 "function": {"name": c.function.name,
-                              "arguments": c.function.arguments}}
-                for c in resp["tool_calls"]]
-        if content is None and not resp["tool_calls"]:
-            entry["content"] = ""
-        messages.append(entry)
-        if not resp["tool_calls"]:  # no tools -> it's done (or it failed)
-            if finish == "length":
-                return ("[error: model response was truncated "
-                        "(finish_reason=length)]\n" + (content or ""))
-            if finish == "content_filter":
-                return "[error: model response was blocked by content filter]"
-            if not (content or "").strip():
-                return ("[error: model returned an empty response "
-                        f"(finish_reason={finish})]")
-            return content
-        calls = list(resp["tool_calls"])
-        for i, call in enumerate(calls):  # honor EVERY call w/ a result
+    try:
+        for step in range(MAX_STEPS):
+            if stopped():
+                raise AgentStopped("stopped by user")
+            before_compact = count_messages(messages)
+            compacted = maybe_compact(messages)
+            if compacted is not messages:
+                emit("compacted", before=before_compact,
+                     after=count_messages(compacted))
+            messages[:] = compacted
+            estimated = count_context(messages, specs)
+            if step > 0:
+                emit("step", step=step + 1)
+            def call_model():
+                if stream or on_text is not None:
+                    try:
+                        resp = _call_model_streaming(messages, specs, emit,
+                                                     on_text)
+                    except _StreamingRejected:
+                        return _call_model(messages, specs)
+                    if not (resp["content"] or "").strip() \
+                            and not resp["tool_calls"]:
+                        # Some providers/models stream only reasoning or
+                        # nothing at all; a plain call often works. Retry
+                        # once non-streaming (reasoning is never surfaced
+                        # as the answer) and merge both usages.
+                        plain = _call_model(messages, specs)
+                        # Anchor/calibration need the last call's prompt
+                        # size, not the merged two-call usage total.
+                        plain["last_prompt_tokens"] = (
+                            plain["usage"]["prompt_tokens"]
+                            if plain["usage"] else None)
+                        plain["last_completion_tokens"] = (
+                            plain["usage"]["completion_tokens"]
+                            if plain["usage"] else None)
+                        if resp["usage"] and plain["usage"]:
+                            plain["usage"] = {
+                                k: resp["usage"][k] + plain["usage"][k]
+                                for k in plain["usage"]}
+                        elif resp["usage"]:
+                            plain["usage"] = resp["usage"]
+                        return plain
+                    return resp
+                return _call_model(messages, specs)
             try:
-                if stopped():
-                    raise AgentStopped("stopped by user")
-                result = dispatch(call, ask_user, on_event, mode=mode,
-                                  checkpoint_manager=checkpoint_manager,
-                                  mcp_manager=mcp_manager)
-            except BaseException:
-                # Repair history: every remaining call gets an error
-                # result, so the next turn does not die with a 400.
-                for rest in calls[i:]:
-                    messages.append({
-                        "role": "tool", "tool_call_id": rest.id,
-                        "content": "<tool_error>قطع شد: interrupted by "
-                                   "the user</tool_error>"})
-                raise
-            messages.append({"role": "tool", "tool_call_id": call.id,
-                             "content": result})
-    return "[stopped: hit the step limit]"
-
+                resp = call_model()
+            except Exception as e:
+                if _is_overflow(e) and not overflow_retried:
+                    overflow_retried = True
+                    compacted = maybe_compact(messages, force=True)
+                    messages[:] = compacted
+                    emit("compacted", before=estimated,
+                         after=count_messages(messages))
+                    resp = call_model()  # retry exactly once
+                else:
+                    raise
+            usage = resp["usage"]
+            if usage is not None:
+                last_prompt = (resp.get("last_prompt_tokens")
+                               if resp.get("last_prompt_tokens") is not None
+                               else usage["prompt_tokens"] or None)
+                last_completion = (resp.get("last_completion_tokens")
+                                   if resp.get("last_completion_tokens")
+                                   is not None
+                                   else usage["completion_tokens"])
+                calibrate(estimated, last_prompt,
+                          messages=messages, specs=specs)
+                record_exact_usage(messages, last_prompt, last_completion)
+                if usage_out is not None:
+                    for k, v in usage.items():
+                        usage_out[k] = usage_out.get(k, 0) + v
+                emit("usage", **usage)
+            else:
+                # No usage from the provider: exact size is unknown.
+                record_exact_usage(messages, None, None)
+            finish = resp["finish_reason"]
+            content = resp["content"]
+            entry = {"role": "assistant"}
+            if content is not None:
+                entry["content"] = content
+            if resp["tool_calls"]:
+                entry["tool_calls"] = [
+                    {"id": c.id, "type": "function",
+                     "function": {"name": c.function.name,
+                                  "arguments": c.function.arguments}}
+                    for c in resp["tool_calls"]]
+            if content is None and not resp["tool_calls"]:
+                entry["content"] = ""
+            messages.append(entry)
+            if not resp["tool_calls"]:  # no tools -> it's done (or it failed)
+                if finish == "length":
+                    return ("[error: model response was truncated "
+                            "(finish_reason=length)]\n" + (content or ""))
+                if finish == "content_filter":
+                    return "[error: model response was blocked by content filter]"
+                if not (content or "").strip():
+                    return ("[error: model returned an empty response "
+                            f"(finish_reason={finish})]")
+                return content
+            calls = list(resp["tool_calls"])
+            for i, call in enumerate(calls):  # honor EVERY call w/ a result
+                try:
+                    if stopped():
+                        raise AgentStopped("stopped by user")
+                    result = dispatch(call, ask_user, on_event, mode=mode,
+                                      checkpoint_manager=checkpoint_manager,
+                                      mcp_manager=mcp_manager)
+                except BaseException:
+                    # Repair history: every remaining call gets an error
+                    # result, so the next turn does not die with a 400.
+                    for rest in calls[i:]:
+                        messages.append({
+                            "role": "tool", "tool_call_id": rest.id,
+                            "content": "<tool_error>قطع شد: interrupted by "
+                                       "the user</tool_error>"})
+                    raise
+                messages.append({"role": "tool", "tool_call_id": call.id,
+                                 "content": result})
+        return "[stopped: hit the step limit]"
+    finally:
+        if checkpoint_manager is not None:
+            # Snapshot after-content so this turn's change view
+            # never includes later turns' edits.
+            checkpoint_manager.finalize()
 
 def dispatch(call, ask_user, on_event=None, mode="build",
              checkpoint_manager=None, settings=None, mcp_manager=None):
