@@ -1295,11 +1295,29 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     assert 'id="changesDialog"' in html
     assert "/api/checkpoints/changes" in js
     assert 'id="checkpointList"' in html
-    # Both sidebars collapse/expand with persisted state.
+    # Both sidebars collapse/expand with persisted state, toggled by
+    # vertical header strips carrying their titles.
     assert 'id="toggleRightSidebarBtn"' in html
     assert 'id="toggleLeftSidebarBtn"' in html
+    assert "sidebar-strip-right" in html and "sidebar-strip-left" in html
+    assert "تاریخچهٔ گفتگوها" in html
+    assert "writing-mode: vertical-rl" in css
+    # Strips live at the shell edges, not in the topbar.
+    assert html.index('id="toggleRightSidebarBtn"') < html.index('id="sidebar"')
+    assert html.index('id="filesSidebar"') < html.index('id="toggleLeftSidebarBtn"')
     assert "devagent-sidebars" in js
     assert "sidebar-right-collapsed" in js and "sidebar-left-collapsed" in js
     assert "body.sidebar-right-collapsed #sidebar" in css
     assert "body.sidebar-left-collapsed #filesSidebar" in css
     assert ".sidebar-left" in css
+    # No explanatory paragraph under the changed-files list; the list
+    # fills the sidebar height and scrolls internally.
+    assert "checkpoint-note" not in html and "checkpoint-note" not in css
+    assert ".sidebar-left .checkpoint-list" in css
+    assert "max-height: none" in css
+    # New records animate in at the top; unseen count badges the strip.
+    assert 'id="filesSidebarBadge"' in html
+    assert "setCheckpoints" in js and "unseenCheckpointCount" in js
+    assert "is-new" in js and ".checkpoint-item.is-new" in css
+    assert "@keyframes checkpoint-in" in css
+    assert "clearUnseenCheckpoints" in js

@@ -633,6 +633,7 @@ def test_checkpoint_changes_diff_and_full_label(tmp_path, monkeypatch):
         manager.snapshot_before(str(tmp_path / "made.txt"))
         target.write_text("after\nkeep\n", encoding="utf-8")
         (tmp_path / "made.txt").write_text("new\n", encoding="utf-8")
+        manager.finalize()
 
         status, data = _request(server, "GET", "/api/checkpoints")
         assert status == 200
@@ -651,7 +652,53 @@ def test_checkpoint_changes_diff_and_full_label(tmp_path, monkeypatch):
         assert "+after" in by_path["a.txt"]["diff"]
         assert by_path["made.txt"]["status"] == "created"
         assert "+new" in by_path["made.txt"]["diff"]
+        assert changes["legacy"] is False
+        for f in changes["files"]:
+            for line in (f["diff"] or "").splitlines():
+                assert not line.startswith(("--- ", "+++ ", "@@ "))
 
         status, _ = _request(server, "GET",
                              "/api/checkpoints/changes?id=missing")
         assert status == 404
+
+
+def test_checkpoint_diff_excludes_later_turns(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    store = CheckpointStore(str(tmp_path / ".state"), str(tmp_path), "s1")
+    target = tmp_path / "smh.txt"
+    # Turn 1: create with one line. Turn 2: append a second line.
+    first = CheckpointManager(store, label="create smh.txt")
+    first.snapshot_before(str(target))
+    target.write_text("smh\n", encoding="utf-8")
+    first.finalize()
+    second = CheckpointManager(store, label="append date")
+    second.snapshot_before(str(target))
+    target.write_text("smh\n2027-01-01\n", encoding="utf-8")
+    second.finalize()
+
+    first_changes = store.changes(first.checkpoint_id)
+    assert first_changes["legacy"] is False
+    diff = first_changes["files"][0]["diff"]
+    assert "+smh" in diff
+    assert "2027-01-01" not in diff  # later turn must not leak in
+    second_diff = store.changes(second.checkpoint_id)["files"][0]["diff"]
+    assert "+2027-01-01" in second_diff
+    # Rollback of the first turn still deletes the created file.
+    report = store.rollback(first.checkpoint_id)
+    assert report["deleted"] == ["smh.txt"]
+    assert not target.exists()
+
+
+def test_checkpoint_legacy_entry_flagged(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    store = CheckpointStore(str(tmp_path / ".state"), str(tmp_path), "s1")
+    target = tmp_path / "a.txt"
+    target.write_text("before\n", encoding="utf-8")
+    manager = CheckpointManager(store, label="old turn")
+    manager.snapshot_before(str(target))  # no finalize: legacy entry
+    target.write_text("after\n", encoding="utf-8")
+    changes = store.changes(manager.checkpoint_id)
+    assert changes["legacy"] is True
+    assert "+after" in changes["files"][0]["diff"]
+    for line in changes["files"][0]["diff"].splitlines():
+        assert not line.startswith(("--- ", "+++ ", "@@ "))

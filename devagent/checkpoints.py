@@ -8,6 +8,12 @@ directory, keyed by project and session/chat::
 
     <state_dir>/projects/<project>/checkpoints/<session>/<id>.json
 
+At turn end the after-content of each file is snapshotted too (same
+caps), so the change view diffs before -> after of that same turn only
+and later turns never leak into an earlier entry.  Entries recorded
+before after-snapshots existed have no after side; their diff falls
+back to before -> current and is flagged ``legacy``.
+
 Rollback restores modified files to the snapshotted bytes and deletes
 files the turn created.  Changes made through the shell (``run_bash``) are
 NOT snapshotted -- only the file tools are.  At most ``MAX_CHECKPOINTS``
@@ -152,12 +158,17 @@ class CheckpointStore:
 
     def changes(self, selector=None):
         """Full change list for one checkpoint: per-file status and a
-        unified diff of the snapshotted (before) content vs. the file's
-        current content. Only the before content is stored, so the diff
-        is before -> now; rollback would restore the before side."""
+        diff of the before content vs. the after content of that same
+        turn. Legacy entries (no after snapshot) diff before -> current
+        and are flagged so the UI can warn later changes may be mixed
+        in. Diff header lines (---/+++/@@) are stripped; only colored
+        +/-/context lines are returned."""
         checkpoint = self.get(selector)
         if checkpoint is None:
             return None
+        legacy = any("after_existed" not in e
+                     for e in checkpoint.get("files") or []
+                     if not e.get("skipped"))
         files = []
         for entry in checkpoint.get("files") or []:
             absolute = entry.get("path", "")
@@ -165,37 +176,55 @@ class CheckpointStore:
             item = {"path": display, "existed": bool(entry.get("existed")),
                     "skipped": entry.get("skipped"),
                     "binary": bool(entry.get("binary")),
-                    "status": None, "diff": None, "diff_truncated": False}
+                    "status": None, "diff": None, "diff_truncated": False,
+                    "diff_note": None}
             if entry.get("skipped"):
                 item["status"] = "skipped"
                 files.append(item)
                 continue
             before = (base64.b64decode(entry.get("content_b64") or "")
                       if entry.get("existed") else None)
-            current = None
-            if os.path.isfile(absolute):
-                try:
-                    with open(absolute, "rb") as f:
-                        current = f.read(2_000_000)
-                except OSError:
-                    current = None
+            if "after_existed" in entry:
+                after = (base64.b64decode(entry.get("after_content_b64") or "")
+                         if entry.get("after_existed") else None)
+                if entry.get("after_skipped"):
+                    item["diff_note"] = entry["after_skipped"]
+                    after = None
+                    item["status"] = "modified"
+                    files.append(item)
+                    continue
+                gone_status = "deleted"
+            else:  # legacy: no after snapshot, fall back to current
+                after = None
+                if os.path.isfile(absolute):
+                    try:
+                        with open(absolute, "rb") as f:
+                            after = f.read(2_000_000)
+                    except OSError:
+                        after = None
+                gone_status = "deleted_now"
             if before is None:
-                item["status"] = "created" if current is not None else "unchanged"
-            elif current is None:
-                item["status"] = "deleted_now"
-            elif current == before:
+                item["status"] = "created" if after is not None else "unchanged"
+            elif after is None:
+                item["status"] = gone_status
+            elif after == before:
                 item["status"] = "unchanged"
             else:
                 item["status"] = "modified"
-            binary = item["binary"] or (current is not None and b"\x00" in current)
+            binary = (item["binary"] or bool(entry.get("after_binary"))
+                      or (after is not None and b"\x00" in after))
             item["binary"] = bool(binary)
-            if not binary and item["status"] in ("created", "modified", "deleted_now"):
-                before_lines = (before or b"").decode("utf-8", "replace").splitlines(keepends=True)
-                current_lines = (current or b"").decode("utf-8", "replace").splitlines(keepends=True)
-                diff = "".join(difflib.unified_diff(
-                    before_lines, current_lines,
-                    fromfile=f"{display} (پیش از نوبت)",
-                    tofile=f"{display} (اکنون)"))
+            if not binary and item["status"] in (
+                    "created", "modified", "deleted", "deleted_now"):
+                before_lines = (before or b"").decode(
+                    "utf-8", "replace").splitlines(keepends=True)
+                after_lines = (after or b"").decode(
+                    "utf-8", "replace").splitlines(keepends=True)
+                raw = difflib.unified_diff(before_lines, after_lines,
+                                           fromfile="before", tofile="after")
+                lines = [ln for ln in raw
+                         if not ln.startswith(("--- ", "+++ ", "@@ "))]
+                diff = "".join(lines)
                 if len(diff) > 20000:
                     diff = diff[:20000]
                     item["diff_truncated"] = True
@@ -203,8 +232,8 @@ class CheckpointStore:
             files.append(item)
         return {"id": checkpoint["id"],
                 "created_at": checkpoint.get("created_at", 0),
-                "label": checkpoint.get("label", ""), "files": files}
-
+                "label": checkpoint.get("label", ""),
+                "legacy": legacy, "files": files}
 
     # -- rollback --------------------------------------------------------
 
@@ -337,3 +366,44 @@ class CheckpointManager:
         if self.checkpoint is None:
             return None
         return self.store.summary(self.checkpoint)
+
+    def finalize(self):
+        """Snapshot each file's after-content at turn end (same caps),
+        so the change view shows this turn's diff only. Idempotent;
+        failures are recorded per file and never raise."""
+        if self.checkpoint is None:
+            return
+        for entry in self.checkpoint.get("files") or []:
+            if entry.get("skipped") or "after_existed" in entry:
+                continue
+            absolute = entry.get("path", "")
+            entry["after_existed"] = os.path.isfile(absolute)
+            entry["after_size"] = None
+            entry["after_binary"] = False
+            entry["after_content_b64"] = None
+            entry["after_skipped"] = None
+            if os.path.isdir(absolute):
+                entry["after_existed"] = True
+                entry["after_skipped"] = "مسیر در پایان نوبت پوشه است."
+            elif entry["after_existed"]:
+                try:
+                    size = os.path.getsize(absolute)
+                    entry["after_size"] = size
+                    if size > MAX_FILE_BYTES:
+                        entry["after_skipped"] = (
+                            f"حجم فایل در پایان نوبت ({size:,} بایت) بیش "
+                            f"از سقف {MAX_FILE_BYTES:,} بایت است و "
+                            "پیش‌نمایش تغییرات ندارد.")
+                    else:
+                        with open(absolute, "rb") as f:
+                            content = f.read()
+                        entry["after_binary"] = b"\x00" in content
+                        entry["after_content_b64"] = base64.b64encode(
+                            content).decode("ascii")
+                except OSError as e:
+                    entry["after_skipped"] = (
+                        f"خواندن فایل در پایان نوبت ممکن نشد: {e}")
+        try:
+            self.store._write(self.checkpoint)
+        except OSError:
+            pass
