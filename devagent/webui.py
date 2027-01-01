@@ -1090,6 +1090,8 @@ class AgentSession:
                     "status": "error" if decision == "error" else "running",
                     "output": None,
                     "permission_id": None,
+                    "subagent_type": data.get("subagent_type"),
+                    "parent_call_id": data.get("parent_call_id"),
                 }
                 self.timeline.append(item)
                 self._tool_items[call_id] = item["id"]
@@ -1127,6 +1129,24 @@ class AgentSession:
                 })
                 self._emit_locked({"type": "allowlist",
                                    "allowlist": sorted(ALLOWLIST)})
+            elif kind == "subagent":
+                item = self._find_item_locked(
+                    self._tool_items.get(data.get("call_id")))
+                if item is None:
+                    return
+                item["subagent_type"] = data.get("subagent_type")
+                item["subagent_task"] = data.get("task")
+                item["subagent_status"] = data.get("status")
+                item["subagent_detail"] = data.get("detail") or ""
+                self._touch_active_locked()
+                self._persist_locked()
+                self._emit_locked({
+                    "type": "item_update", "id": item["id"],
+                    "patch": {"subagent_type": item["subagent_type"],
+                              "subagent_task": item["subagent_task"],
+                              "subagent_status": item["subagent_status"],
+                              "subagent_detail": item["subagent_detail"]},
+                })
             elif kind == "checkpoint":
                 self._emit_locked({"type": "checkpoints",
                                    "checkpoints": self._checkpoints_locked()})
@@ -1157,8 +1177,11 @@ class AgentSession:
         with self.lock:
             if self.closed:
                 return "no"
-            item_id = self._current_tool_item
             meta = meta or {}
+            # Parallel subagents: attach to the exact tool card that
+            # asked, not whichever card was created most recently.
+            item_id = self._tool_items.get(meta.get("call_id")) \
+                or self._current_tool_item
             permission = {"id": perm_id, "tool": tool, "args": args,
                           "why": why, "item_id": item_id,
                           "sensitive": bool(meta.get("sensitive")),

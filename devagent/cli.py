@@ -163,7 +163,7 @@ def _compact_now(messages):
 def _parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="devagent",
-        description="devagent — a coding agent with eleven tools, permissions, "
+        description="devagent — a coding agent with twelve tools, permissions, "
                     "AGENTS.md project memory, automatic compaction, and a "
                     "local Web UI.")
     parser.add_argument("--cwd", default=".", metavar="DIR",
@@ -325,8 +325,17 @@ def main(argv=None):
             print(delta, end="", flush=True)
 
         def on_event(kind, data):
-            if kind == "tool_call":
-                print(f"\n\x1b[2m⚙ {data.get('name')}…\x1b[0m", flush=True)
+            if kind == "subagent":
+                label = data.get("subagent_type") or ""
+                status = data.get("status") or ""
+                detail = data.get("detail") or ""
+                print(f"\x1b[2m⛓ subagent[{label}] {status}"
+                      f"{' · ' + detail if detail else ''}\x1b[0m",
+                      flush=True)
+            elif kind == "tool_call":
+                indent = "  " if data.get("parent_call_id") else ""
+                print(f"\n\x1b[2m{indent}⚙ {data.get('name')}…\x1b[0m",
+                      flush=True)
             elif kind == "step" and data.get("step", 1) > 1:
                 print(f"\x1b[2m(step {data['step']})\x1b[0m", flush=True)
             elif kind == "checkpoint":
