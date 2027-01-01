@@ -1281,7 +1281,8 @@
     }
     checkpoints.forEach((cp) => {
       const item = div("checkpoint-item"
-        + (state.freshCheckpointIds.has(cp.id) ? " is-new" : ""));
+        + (state.freshCheckpointIds.has(cp.id) ? " is-new" : "")
+        + (cp.rolled_back_at ? " is-rolled-back" : ""));
       item.setAttribute("role", "listitem");
       const when = cp.created_at
         ? new Date(cp.created_at * 1000).toLocaleString("fa-IR")
@@ -1297,6 +1298,14 @@
       rollbackBtn.addEventListener("click", () => rollbackCheckpoint(cp));
       head.appendChild(rollbackBtn);
       item.appendChild(head);
+      if (cp.rolled_back_at) {
+        const rolledWhen = new Date(cp.rolled_back_at * 1000)
+          .toLocaleString("fa-IR");
+        const times = cp.rollback_count > 1
+          ? ` · ${faNum(cp.rollback_count)} بار` : "";
+        item.appendChild(div("checkpoint-rolled-back",
+          `✓ بازگردانی شد · ${rolledWhen}${times}`));
+      }
       if (cp.label) {
         const label = div("checkpoint-label", cp.label);
         item.appendChild(label);
@@ -2396,14 +2405,36 @@
     return wrap;
   }
 
+  // Wrap latin runs (ids, paths, run_bash) in <bdi> so they stay
+  // isolated and never flip the surrounding Persian note to LTR.
+  function bidiText(text) {
+    const wrap = span("note-text");
+    const parts = String(text || "").split(
+      /([A-Za-z0-9][A-Za-z0-9_./\\-]*)/g);
+    parts.forEach((part) => {
+      if (!part) return;
+      if (/^[A-Za-z0-9]/.test(part) && /[A-Za-z]/.test(part)) {
+        const bdi = document.createElement("bdi");
+        bdi.className = "bidi-isolate";
+        bdi.dir = "ltr";
+        bdi.textContent = part;
+        wrap.appendChild(bdi);
+      } else {
+        wrap.appendChild(document.createTextNode(part));
+      }
+    });
+    return wrap;
+  }
+
   function noteElement(item) {
     const node = div("note");
+    node.dir = "rtl";
     node.dataset.itemId = item.id;
     node.dataset.tone = item.tone || "info";
     const mark = item.tone === "good" ? "✓" : item.tone === "warn" ? "!" : "•";
     const icon = span("", mark);
     icon.setAttribute("aria-hidden", "true");
-    node.append(icon, span("", item.content || ""));
+    node.append(icon, bidiText(item.content || ""));
     return node;
   }
 

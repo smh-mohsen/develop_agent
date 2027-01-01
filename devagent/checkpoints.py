@@ -128,6 +128,8 @@ class CheckpointStore:
             "files": files,
             "file_count": len(files),
             "skipped_count": sum(1 for f in files if f["skipped"]),
+            "rolled_back_at": checkpoint.get("rolled_back_at"),
+            "rollback_count": int(checkpoint.get("rollback_count") or 0),
         }
 
     def list(self):
@@ -289,6 +291,19 @@ class CheckpointStore:
             # Force a fresh read before the next edit of a rolled-back file.
             READ_STATE.pop(absolute, None)
             READ_STATE.pop(display, None)
+        if not report["errors"]:
+            # Persist the rolled-back state on the record itself so the
+            # panel still shows it after reload. Rolling back again is
+            # allowed and just updates the time and count.
+            checkpoint["rolled_back_at"] = time.time()
+            checkpoint["rollback_count"] = int(
+                checkpoint.get("rollback_count") or 0) + 1
+            try:
+                self._write(checkpoint)
+            except OSError:
+                pass
+            report["rolled_back_at"] = checkpoint["rolled_back_at"]
+            report["rollback_count"] = checkpoint["rollback_count"]
         return report
 
 

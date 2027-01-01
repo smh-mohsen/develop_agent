@@ -333,6 +333,30 @@ def test_checkpoint_restore_modified_and_delete_created(tmp_path):
     assert not (proj / "b.txt").exists()
 
 
+def test_checkpoint_rollback_state_persists_and_repeats(tmp_path):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    target = proj / "a.txt"
+    target.write_text("before", encoding="utf-8")
+    store = _store(tmp_path)
+    CheckpointManager(store, label="turn").snapshot_before(str(target))
+    target.write_text("after", encoding="utf-8")
+    assert store.list()[0]["rolled_back_at"] is None
+    assert store.list()[0]["rollback_count"] == 0
+
+    report = store.rollback()
+    assert report["rollback_count"] == 1
+    # State survives a fresh store (reload) and rollback stays repeatable.
+    listed = _store(tmp_path).list()[0]
+    assert listed["rolled_back_at"]
+    assert listed["rollback_count"] == 1
+    target.write_text("after again", encoding="utf-8")
+    report = store.rollback()
+    assert report["restored"] == ["a.txt"]
+    assert report["rollback_count"] == 2
+    assert _store(tmp_path).list()[0]["rollback_count"] == 2
+
+
 def test_checkpoint_binary_roundtrip_and_size_skip(tmp_path):
     proj = tmp_path / "proj"
     proj.mkdir()

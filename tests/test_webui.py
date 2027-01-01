@@ -1321,3 +1321,12 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     assert "is-new" in js and ".checkpoint-item.is-new" in css
     assert "@keyframes checkpoint-in" in css
     assert "clearUnseenCheckpoints" in js
+    # Rolled-back records show a persisted badge; button stays enabled.
+    assert "rolled_back_at" in js and "checkpoint-rolled-back" in js
+    assert "بازگردانی شد" in js and ".checkpoint-item.is-rolled-back" in css
+    assert "rollbackBtn.disabled = state.busy" in js
+    # Strips are rounded pill tabs, not full-height bars.
+    assert "border-radius: 999px" in css and "align-self: flex-start" in css
+    # Chat notes stay RTL with latin ids/paths isolated in <bdi>.
+    assert "bidiText" in js and "bidi-isolate" in js
+    assert ".note-text" in css and "unicode-bidi: isolate" in css

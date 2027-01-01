@@ -1895,6 +1895,8 @@ svg {
 /* notes & typing */
 
 .note {
+  direction: rtl;
+  unicode-bidi: isolate;
   align-self: center;
   display: inline-flex;
   align-items: center;
@@ -1911,6 +1913,9 @@ svg {
   text-align: center;
   animation: msgIn 0.25s ease both;
 }
+
+.note-text { direction: rtl; unicode-bidi: isolate; white-space: pre-wrap; }
+.bidi-isolate { unicode-bidi: isolate; direction: ltr; }
 
 .note[data-tone="good"] {
   background: var(--emerald-soft);
@@ -3384,6 +3389,19 @@ kbd {
   border-color: rgba(139, 123, 255, 0.36);
 }
 .checkpoint-rollback-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.checkpoint-item.is-rolled-back {
+  border-color: color-mix(in srgb, var(--emerald) 45%, rgba(255, 255, 255, 0.08));
+}
+.checkpoint-rolled-back {
+  align-self: flex-start;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--emerald);
+  background: var(--emerald-soft);
+  border: 1px solid color-mix(in srgb, var(--emerald) 30%, transparent);
+  border-radius: 999px;
+  padding: 1px 9px;
+}
 .checkpoint-label {
   font-size: 0.72rem;
   color: var(--forest-ink);
@@ -3657,25 +3675,29 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
 .sidebar-strip {
   position: relative;
   z-index: 21;
-  flex: 0 0 40px;
-  width: 40px;
-  min-height: 0;
+  flex: 0 0 auto;
+  width: 36px;
+  align-self: flex-start;
+  margin-top: 96px;
+  margin-inline: 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  padding: 18px 0;
-  border: 0;
+  gap: 10px;
+  padding: 16px 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
   cursor: pointer;
   color: var(--forest-muted);
   background:
-    radial-gradient(circle at 50% 0%, rgba(139, 123, 255, 0.16), transparent 42%),
-    var(--forest);
-  transition: color 0.18s ease, background 0.18s ease;
+    radial-gradient(circle at 50% 0%, rgba(139, 123, 255, 0.22), transparent 55%),
+    var(--surface-2);
+  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+  transition: color 0.18s ease, background 0.18s ease, transform 0.18s ease;
 }
 .sidebar-strip:hover { color: #f4f5ff; }
-.sidebar-strip-right { border-inline-end: 1px solid rgba(255, 255, 255, 0.08); }
-.sidebar-strip-left { border-inline-start: 1px solid rgba(255, 255, 255, 0.08); }
+.sidebar-strip-right { margin-inline-start: 6px; }
+.sidebar-strip-left { margin-inline-end: 6px; }
 .sidebar-strip-title {
   writing-mode: vertical-rl;
   font-size: 0.74rem;
