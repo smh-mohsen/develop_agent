@@ -6,10 +6,11 @@ from devagent.tools.fs import READ_STATE, read_file, write_file
 from devagent.tools.specs import TOOL_SPECS
 
 
-def test_specs_are_six_strict_tool_contracts():
+def test_specs_are_strict_tool_contracts():
     names = [s["function"]["name"] for s in TOOL_SPECS]
     assert names == ["read_file", "write_file", "edit_file", "run_bash",
-                     "glob_files", "grep_search"]
+                     "background_list", "background_output",
+                     "background_stop", "glob_files", "grep_search"]
     for s in TOOL_SPECS:
         assert s["type"] == "function"
         fn = s["function"]
