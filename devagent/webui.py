@@ -692,18 +692,19 @@ class AgentSession:
             report = store.rollback(selector)
             if report is None:
                 raise ChatNotFound(str(selector))
+            # Filename sits between Persian words on every line, never at
+            # a line edge, so bidi ordering cannot flip the line.
             parts = []
-            if report["restored"]:
-                parts.append("بازیابی شد: " + "، ".join(report["restored"]))
-            if report["deleted"]:
-                parts.append("حذف شد (در آن نوبت ساخته شده بود): "
-                             + "، ".join(report["deleted"]))
-            if report["unchanged"]:
-                parts.append("بدون تغییر: " + "، ".join(report["unchanged"]))
+            for path in report["restored"]:
+                parts.append(f"فایل {path} بازیابی شد.")
+            for path in report["deleted"]:
+                parts.append(f"فایل {path} حذف شد، چون در آن نوبت ساخته شده بود.")
+            for path in report["unchanged"]:
+                parts.append(f"فایل {path} بدون تغییر ماند.")
             for item in report["skipped"]:
-                parts.append(f"رد شد: {item['path']} — {item['reason']}")
+                parts.append(f"فایل {item['path']} رد شد: {item['reason']}")
             for item in report["errors"]:
-                parts.append(f"خطا: {item['path']} — {item['error']}")
+                parts.append(f"در فایل {item['path']} خطا رخ داد: {item['error']}")
             note = ("بازگردانی فایل‌های تغییرکردهٔ نوبت " + report["checkpoint_id"] + " انجام شد."
                     + ("\n" + "\n".join(parts) if parts else "")
                     + "\nتغییرات شل (run_bash) در فایل‌های تغییرکرده ثبت نمی‌شوند.")

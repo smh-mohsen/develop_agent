@@ -1330,3 +1330,6 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     # Chat notes stay RTL with latin ids/paths isolated in <bdi>.
     assert "bidiText" in js and "bidi-isolate" in js
     assert ".note-text" in css and "unicode-bidi: isolate" in css
+    # Each note line is its own RTL block; latin runs get <bdi dir=ltr>.
+    assert "note-line" in js and ".note-line" in css
+    assert 'row.dir = "rtl"' in js and 'bdi.dir = "ltr"' in js

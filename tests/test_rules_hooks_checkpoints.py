@@ -552,6 +552,14 @@ def test_web_checkpoints_list_and_rollback(tmp_path, monkeypatch):
         assert data["report"]["deleted"] == ["made.txt"]
         assert target.read_text(encoding="utf-8") == "before\n"
         assert not (tmp_path / "made.txt").exists()
+        # Rollback note: filename anchored between Persian words on its
+        # own line, never at a line edge where bidi order flips.
+        note = [i for i in session.timeline if i["kind"] == "note"][-1]
+        lines = note["content"].splitlines()
+        assert "فایل made.txt حذف شد، چون در آن نوبت ساخته شده بود." in lines
+        assert "فایل a.txt بازیابی شد." in lines
+        for line in lines:
+            assert not line[:1].isascii() or not line[:1].isalnum(), line
 
 
 def test_web_turn_creates_checkpoint_for_active_chat(tmp_path, monkeypatch):
