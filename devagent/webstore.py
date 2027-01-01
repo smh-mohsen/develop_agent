@@ -29,6 +29,7 @@ MAX_PARALLEL_SUBAGENTS_KEY = "max_parallel_subagents"
 DEFAULT_MAX_PARALLEL_SUBAGENTS = 4
 MIN_MAX_PARALLEL_SUBAGENTS = 1
 MAX_MAX_PARALLEL_SUBAGENTS = 10
+PROMPT_TEMPLATES_KEY = "prompt_templates"
 
 
 def default_state_dir():
@@ -228,6 +229,27 @@ def _normalise_max_parallel_subagents(value):
         return DEFAULT_MAX_PARALLEL_SUBAGENTS
 
 
+def _normalise_prompt_templates(value):
+    """User prompt templates from raw settings; broken entries drop out."""
+    from . import prompt_templates
+    if not isinstance(value, list):
+        return []
+    out = []
+    seen = set()
+    for raw in value[:prompt_templates.MAX_USER_TEMPLATES]:
+        try:
+            template = prompt_templates.validate_user_template(raw)
+        except ValueError:
+            continue
+        if not template["id"]:
+            template["id"] = "user-" + uuid.uuid4().hex[:12]
+        if template["id"] in seen:
+            continue
+        seen.add(template["id"])
+        out.append(template)
+    return out
+
+
 def load_settings(state_dir):
     data = _read_json(settings_path(state_dir)) or {}
     providers, active_id = _normalise_providers(data)
@@ -250,6 +272,8 @@ def load_settings(state_dir):
             out[key] = float(value)
     out[MAX_PARALLEL_SUBAGENTS_KEY] = _normalise_max_parallel_subagents(
         data.get(MAX_PARALLEL_SUBAGENTS_KEY))
+    out[PROMPT_TEMPLATES_KEY] = _normalise_prompt_templates(
+        data.get(PROMPT_TEMPLATES_KEY))
     return out
 
 
@@ -312,6 +336,17 @@ def save_settings(state_dir, settings, _apply_legacy=True):
                 and value >= 0:
             clean[key] = float(value)
     clean[MAX_PARALLEL_SUBAGENTS_KEY] = max_parallel_subagents
+    if PROMPT_TEMPLATES_KEY in settings:
+        from . import prompt_templates
+        templates = prompt_templates.validate_user_templates(
+            settings[PROMPT_TEMPLATES_KEY])
+        for template in templates:
+            if not template["id"]:
+                template["id"] = "user-" + uuid.uuid4().hex[:12]
+        clean[PROMPT_TEMPLATES_KEY] = templates
+    else:
+        clean[PROMPT_TEMPLATES_KEY] = load_settings(state_dir)[
+            PROMPT_TEMPLATES_KEY]
     _write_json(settings_path(state_dir), clean)
     return load_settings(state_dir)
 
@@ -392,6 +427,41 @@ def set_max_parallel_subagents(state_dir, value):
     value = validate_max_parallel_subagents(value)
     settings = load_settings(state_dir)
     settings[MAX_PARALLEL_SUBAGENTS_KEY] = value
+    return save_settings(state_dir, settings, _apply_legacy=False)
+
+
+def save_prompt_templates(state_dir, templates):
+    """Replace the user prompt templates; return saved settings."""
+    settings = load_settings(state_dir)
+    settings[PROMPT_TEMPLATES_KEY] = templates
+    return save_settings(state_dir, settings, _apply_legacy=False)
+
+
+def upsert_prompt_template(state_dir, raw):
+    from . import prompt_templates
+    template = prompt_templates.validate_user_template(raw)
+    settings = load_settings(state_dir)
+    templates = [dict(t) for t in settings[PROMPT_TEMPLATES_KEY]]
+    if template["id"]:
+        index = next((i for i, t in enumerate(templates)
+                      if t["id"] == template["id"]), None)
+        if index is None:
+            raise ValueError("قالب پیدا نشد.")
+        templates[index] = template
+    else:
+        template["id"] = "user-" + uuid.uuid4().hex[:12]
+        templates.append(template)
+    settings[PROMPT_TEMPLATES_KEY] = templates
+    return save_settings(state_dir, settings, _apply_legacy=False)
+
+
+def delete_prompt_template(state_dir, template_id):
+    settings = load_settings(state_dir)
+    templates = settings[PROMPT_TEMPLATES_KEY]
+    if not any(t["id"] == template_id for t in templates):
+        raise ValueError("قالب پیدا نشد.")
+    settings[PROMPT_TEMPLATES_KEY] = [
+        t for t in templates if t["id"] != template_id]
     return save_settings(state_dir, settings, _apply_legacy=False)
 
 

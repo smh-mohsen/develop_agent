@@ -150,6 +150,8 @@
                 <div class="combo-menu mode-menu" id="modeMenu" role="listbox" aria-label="حالت ایجنت" hidden></div>
               </div>
 
+              <button class="combo-btn" id="promptTemplatesBtn" type="button" title="قالب‌های آمادهٔ پرامپت">پرامپت‌ها</button>
+
               <button class="send-btn stop-btn" id="stopBtn" type="button" aria-label="توقف" title="توقف نوبت جاری" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
               <button class="send-btn" id="sendBtn" type="submit" aria-label="ارسال پیام" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
@@ -331,6 +333,7 @@
           <button class="settings-menu-item" type="button" data-settings-menu="hooks">قلاب‌ها</button>
           <button class="settings-menu-item" type="button" data-settings-menu="mcp">سرورهای MCP</button>
           <button class="settings-menu-item" type="button" data-settings-menu="memory">حافظه</button>
+          <button class="settings-menu-item" type="button" data-settings-menu="prompts">قالب‌های پرامپت</button>
         </nav>
         <div class="settings-content">
           <section class="settings-section" data-settings-section="connection" aria-labelledby="connectionTitle">
@@ -439,10 +442,42 @@
               <button class="btn btn-settings-save" id="saveMemoryBtn" type="button">ذخیرهٔ حافظه</button>
             </div>
           </section>
+          <section class="settings-section" data-settings-section="prompts" aria-labelledby="promptsTitle" hidden>
+            <h3 id="promptsTitle">قالب‌های پرامپت</h3>
+            <p class="settings-intro">قالب‌های آمادهٔ مهندسی پرامپت با دکمهٔ «پرامپت‌ها» کنار کادر پیام در دسترس‌اند؛ جای خالی‌ها را پر می‌کنید و متن آماده داخل کادر پیام می‌نشیند تا پیش از ارسال ویرایشش کنید. اینجا قالب شخصی خودتان را اضافه کنید؛ جای خالی با <code dir="ltr">{{name}}</code> مشخص می‌شود و هنگام استفاده فرم پرکردنش می‌آید. قالب‌های شخصی در تنظیمات مشترک ذخیره می‌شوند و در ترمینال با <code dir="ltr">/prompts</code> هم هستند.</p>
+            <div class="prompt-template-list" id="customPromptList"></div>
+            <button class="btn btn-ghost btn-sm" id="addPromptTemplateBtn" type="button">+ افزودن قالب</button>
+            <div class="settings-error" id="promptTemplatesError" role="alert" hidden></div>
+            <div class="project-settings-actions">
+              <button class="btn btn-settings-save" id="savePromptTemplatesBtn" type="button">ذخیرهٔ قالب‌ها</button>
+            </div>
+          </section>
         </div>
       </div>
       <div class="settings-actions">
         <button class="btn btn-settings-cancel" id="cancelSettingsBtn" type="button">بستن</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="settings-dialog" id="promptPickerDialog" aria-labelledby="promptPickerTitle">
+    <div class="settings-card">
+      <div class="settings-head">
+        <h2 id="promptPickerTitle">قالب‌های آمادهٔ پرامپت</h2>
+        <button class="icon-btn" id="closePromptPickerBtn" type="button" aria-label="بستن">×</button>
+      </div>
+      <div class="settings-body">
+        <p class="settings-intro">قالب را انتخاب کنید، جای خالی‌ها را پر کنید؛ متن آماده داخل کادر پیام می‌نشیند و پیش از ارسال قابل ویرایش است.</p>
+        <div class="prompt-picker-list" id="promptPickerList"></div>
+        <form id="promptFillForm" hidden>
+          <h3 id="promptFillTitle"></h3>
+          <div id="promptFillFields"></div>
+          <div class="settings-error" id="promptFillError" role="alert" hidden></div>
+          <div class="project-settings-actions">
+            <button class="btn btn-settings-cancel" id="backPromptPickerBtn" type="button">بازگشت</button>
+            <button class="btn btn-settings-save" type="submit">درج در کادر پیام</button>
+          </div>
+        </form>
       </div>
     </div>
   </dialog>

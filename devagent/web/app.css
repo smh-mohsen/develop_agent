@@ -3929,3 +3929,20 @@ body:not(.sidebar-left-collapsed) .left-edge-tab.is-active {
 .memory-source { display: flex; justify-content: space-between; gap: 8px;
   font-size: 0.76rem; color: var(--ink-soft); }
 .memory-source code { direction: ltr; }
+
+/* Prompt templates */
+.prompt-picker-list { display: grid; gap: 6px; max-height: 55vh; overflow-y: auto; }
+.prompt-picker-item { display: grid; gap: 2px; text-align: start; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  color: inherit; cursor: pointer; font: inherit; }
+.prompt-picker-item:hover { border-color: var(--accent); }
+.prompt-picker-title { font-weight: 700; font-size: 0.88rem; }
+.prompt-picker-desc { font-size: 0.78rem; color: var(--ink-soft); }
+.prompt-fill-label { display: grid; gap: 4px; margin-bottom: 10px;
+  font-size: 0.82rem; font-weight: 600; }
+.prompt-fill-input, .prompt-template-row input, .prompt-template-row textarea {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface); color: inherit; font: inherit; }
+.prompt-template-list { display: grid; gap: 10px; margin-bottom: 10px; }
+.prompt-template-row { display: grid; gap: 6px; padding: 10px;
+  border: 1px solid var(--line); border-radius: 10px; }
