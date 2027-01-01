@@ -371,6 +371,18 @@
                 <button class="btn btn-settings-save" id="saveProviderBtn" type="submit">ذخیرهٔ ارائه‌دهنده</button>
               </div>
             </form>
+            <form class="general-settings" id="generalSettingsForm" novalidate>
+              <h4>زیرایجنت‌ها</h4>
+              <label class="field">
+                <span>حداکثر زیرایجنت موازی</span>
+                <input id="maxParallelSubagents" type="number" min="1" max="10" step="1" inputmode="numeric" dir="ltr">
+                <small>بین ۱ تا ۱۰؛ پیش‌فرض ۴. عدد بیشتر کارهای مستقل را سریع‌تر می‌کند، ولی مصرف توکن را هم بیشتر می‌کند. از نوبت بعدی در رابط وب و ترمینال اعمال می‌شود.</small>
+              </label>
+              <div class="settings-error" id="generalSettingsError" role="alert" hidden></div>
+              <div class="provider-editor-actions">
+                <button class="btn btn-settings-save" id="saveGeneralSettingsBtn" type="submit">ذخیرهٔ تنظیمات عمومی</button>
+              </div>
+            </form>
           </section>
 
           <section class="settings-section" data-settings-section="rules" aria-labelledby="rulesTitle" hidden>

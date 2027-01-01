@@ -105,6 +105,10 @@
     providerError: $("providerError"),
     cancelProviderEditBtn: $("cancelProviderEditBtn"),
     saveProviderBtn: $("saveProviderBtn"),
+    generalSettingsForm: $("generalSettingsForm"),
+    maxParallelSubagents: $("maxParallelSubagents"),
+    generalSettingsError: $("generalSettingsError"),
+    saveGeneralSettingsBtn: $("saveGeneralSettingsBtn"),
     checkpointList: $("checkpointList"),
     backgroundList: $("backgroundList"),
     refreshBackgroundBtn: $("refreshBackgroundBtn"),
@@ -157,7 +161,7 @@
     project: { name: "devagent", cwd: "", branch: "", memory_loaded: false, prefetch: true, prefetch_files: 40 },
     mode: "build",
     model: { name: "", base_url: "" },
-    settings: { base_url: "", model: "", has_api_key: false, api_key_hint: "", providers: [], active_provider_id: null },
+    settings: { base_url: "", model: "", has_api_key: false, api_key_hint: "", providers: [], active_provider_id: null, max_parallel_subagents: 4 },
     editingProviderId: null,
     chats: [],
     activeChatId: null,
@@ -795,6 +799,7 @@
     }
     state.settingsSaving = true;
     showProviderError("");
+    showGeneralSettingsError("");
     updateSettingsButtons();
     renderProviders();
     try {
@@ -810,6 +815,7 @@
       return true;
     } catch (err) {
       showProviderError(err.message || "ذخیرهٔ ارائه‌دهنده ناموفق بود.");
+      showGeneralSettingsError(err.message || "ذخیرهٔ تنظیمات ناموفق بود.");
       toast(err.message || "ذخیرهٔ ارائه‌دهنده ناموفق بود.", "error");
       return false;
     } finally {
@@ -867,6 +873,35 @@
       "ارائه‌دهنده حذف شد.");
   }
 
+  function showGeneralSettingsError(message) {
+    if (!els.generalSettingsError) return;
+    els.generalSettingsError.hidden = !message;
+    els.generalSettingsError.textContent = message || "";
+  }
+
+  function renderGeneralSettings() {
+    if (els.maxParallelSubagents) {
+      const value = Number(state.settings.max_parallel_subagents);
+      els.maxParallelSubagents.value = Number.isInteger(value) ? value : 4;
+    }
+    showGeneralSettingsError("");
+  }
+
+  async function saveGeneralSettings(ev) {
+    if (ev) ev.preventDefault();
+    const raw = els.maxParallelSubagents ? els.maxParallelSubagents.value : "";
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < 1 || value > 10) {
+      showGeneralSettingsError("حداکثر زیرایجنت موازی باید عددی صحیح بین ۱ تا ۱۰ باشد.");
+      if (els.maxParallelSubagents) els.maxParallelSubagents.focus();
+      return;
+    }
+    if (await providerRequest("/api/settings/general",
+        { max_parallel_subagents: value }, "تنظیمات عمومی ذخیره شد.")) {
+      renderGeneralSettings();
+    }
+  }
+
   function showSettingsSection(name) {
     document.querySelectorAll("[data-settings-menu]").forEach((btn) => {
       const active = btn.dataset.settingsMenu === name;
@@ -886,6 +921,17 @@
       els.saveProviderBtn.textContent = state.settingsSaving
         ? "در حال ذخیره…" : "ذخیرهٔ ارائه‌دهنده";
     }
+    if (els.saveGeneralSettingsBtn) {
+      const blocked = state.settingsSaving || !state.connected
+        || state.busy || state.compacting;
+      els.saveGeneralSettingsBtn.disabled = blocked;
+      els.saveGeneralSettingsBtn.textContent = state.settingsSaving
+        ? "در حال ذخیره…" : "ذخیرهٔ تنظیمات عمومی";
+    }
+    if (els.maxParallelSubagents) {
+      els.maxParallelSubagents.disabled = state.settingsSaving
+        || !state.connected || state.busy || state.compacting;
+    }
     if (els.settingsGearBtn) {
       els.settingsGearBtn.disabled = !state.connected || !state.booted;
     }
@@ -904,6 +950,7 @@
     if (ev.context) updateContext(ev.context);
     updateSidebar();
     renderProviders();
+    renderGeneralSettings();
     updateSettingsButtons();
     updateComposer();
   }
@@ -913,6 +960,7 @@
     showSettingsSection(section || "connection");
     closeProviderEditor();
     renderProviders();
+    renderGeneralSettings();
     updateSettingsButtons();
     loadProjectSettings();
     if (typeof els.settingsDialog.showModal === "function") {
@@ -3301,6 +3349,9 @@
     }
     if (els.providerEditor) {
       els.providerEditor.addEventListener("submit", saveProvider);
+    }
+    if (els.generalSettingsForm) {
+      els.generalSettingsForm.addEventListener("submit", saveGeneralSettings);
     }
     if (els.settingsDialog) {
       els.settingsDialog.addEventListener("click", (e) => {
