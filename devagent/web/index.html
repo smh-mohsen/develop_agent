@@ -330,6 +330,7 @@
           <button class="settings-menu-item" type="button" data-settings-menu="rules">قوانین مجوز</button>
           <button class="settings-menu-item" type="button" data-settings-menu="hooks">قلاب‌ها</button>
           <button class="settings-menu-item" type="button" data-settings-menu="mcp">سرورهای MCP</button>
+          <button class="settings-menu-item" type="button" data-settings-menu="memory">حافظه</button>
         </nav>
         <div class="settings-content">
           <section class="settings-section" data-settings-section="connection" aria-labelledby="connectionTitle">
@@ -423,6 +424,19 @@
             <div class="settings-error project-settings-error" role="alert" hidden></div>
             <div class="project-settings-actions">
               <button class="btn btn-settings-save save-project-settings-btn" type="button">ذخیرهٔ تنظیمات پروژه</button>
+            </div>
+          </section>
+          <section class="settings-section" data-settings-section="memory" aria-labelledby="memoryTitle" hidden>
+            <h3 id="memoryTitle">حافظه</h3>
+            <p class="settings-intro">دستورهای ثابت از فایل‌های زیر در شروع هر گفتگو و زیرایجنت خوانده می‌شوند؛ فایل نزدیک‌تر به پوشهٔ جاری آخر می‌آید و بر قبلی‌ها مقدم است.</p>
+            <div class="memory-sources" id="memorySources"></div>
+            <h4>یادداشت‌های حافظه (<code dir="ltr">.devagent/memory.md</code>)</h4>
+            <p class="settings-intro">واقعیت‌های ماندگار پروژه که ایجنت با ابزار «به خاطر بسپار» ذخیره می‌کند و در گفتگوهای بعدی می‌خواند. اینجا می‌توانید ویرایش یا حذفشان کنید؛ تغییر از گفتگوی بعدی اعمال می‌شود.</p>
+            <div class="memory-note-list" id="memoryNoteList"></div>
+            <button class="btn btn-ghost btn-sm" id="addMemoryNoteBtn" type="button">+ افزودن یادداشت</button>
+            <div class="settings-error" id="memoryError" role="alert" hidden></div>
+            <div class="project-settings-actions">
+              <button class="btn btn-settings-save" id="saveMemoryBtn" type="button">ذخیرهٔ حافظه</button>
             </div>
           </section>
         </div>
