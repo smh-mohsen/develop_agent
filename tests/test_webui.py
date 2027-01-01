@@ -1104,11 +1104,22 @@ def test_web_ui_contains_chat_list_settings_and_fixed_markdown_regex():
     css = (root / "app.css").read_text(encoding="utf-8")
     assert 'id="chatList"' in html
     assert 'id="settingsDialog"' in html
-    assert 'id="settingsApiKey"' in html
+    assert 'id="providerApiKey"' in html
+    assert 'id="settingsGearBtn"' in html
+    assert 'id="settingsBtn"' not in html
+    assert 'data-settings-menu="connection"' in html
+    assert 'data-settings-menu="rules"' in html
+    assert 'data-settings-menu="hooks"' in html
+    assert 'data-settings-menu="mcp"' in html
+    assert 'data-settings-section="connection"' in html
+    assert 'data-settings-section="mcp"' in html
     assert "/api/chats/new" in js
     assert "/api/chats/select" in js
     assert "/api/chats/delete" in js
-    assert "/api/settings" in js
+    assert "/api/providers" in js
+    assert "/api/providers/active" in js
+    assert "/api/providers/delete" in js
+    assert "showSettingsSection" in js
     # The project sidebar section was removed in favour of the composer footer.
     assert 'id="sideProjectName"' not in html
     assert 'id="sideProjectPath"' not in html
@@ -1120,7 +1131,11 @@ def test_web_ui_contains_chat_list_settings_and_fixed_markdown_regex():
     assert 'id="slashMenu"' in html
     assert 'id="attachBtn"' in html
     assert 'id="modeBtn"' in html
-    assert 'id="modelBtn"' in html
+    # Provider/model selection lives only in the settings modal; the
+    # header keeps a read-only active-model label.
+    assert 'id="modelBtn"' not in html
+    assert 'id="modelCombo"' not in html
+    assert 'id="topModelName"' in html
     assert "/api/project" in js
     assert "/api/mode" in js
     assert "SLASH_COMMANDS" in js
