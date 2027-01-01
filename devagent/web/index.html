@@ -252,6 +252,48 @@
     </div>
   </dialog>
 
+
+  <dialog class="settings-dialog" id="rollbackDialog" aria-labelledby="rollbackTitle">
+    <div class="settings-card confirm-card">
+      <div class="settings-head">
+        <div>
+          <span class="help-kicker">فایل‌های تغییرکرده</span>
+          <h2 id="rollbackTitle">بازگردانی این نوبت؟</h2>
+        </div>
+        <button class="icon-btn" id="closeRollbackBtn" type="button" aria-label="بستن">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="confirm-body">
+        <p class="confirm-label" id="rollbackLabel"></p>
+        <p>فایل‌های تغییرکرده به محتوای پیش از این نوبت برمی‌گردند و فایل‌های ساخته‌شده در این نوبت حذف می‌شوند. تغییرات شل برنمی‌گردند.</p>
+        <ul class="confirm-files" id="rollbackFiles"></ul>
+      </div>
+      <div class="confirm-actions">
+        <button class="btn-ghost" id="cancelRollbackBtn" type="button">انصراف</button>
+        <button class="btn-danger" id="confirmRollbackBtn" type="button">بازگردانی</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="settings-dialog settings-dialog-wide" id="changesDialog" aria-labelledby="changesTitle">
+    <div class="settings-card confirm-card">
+      <div class="settings-head">
+        <div>
+          <span class="help-kicker">فایل‌های تغییرکرده</span>
+          <h2 id="changesTitle">تغییرات این نوبت</h2>
+        </div>
+        <button class="icon-btn" id="closeChangesBtn" type="button" aria-label="بستن">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="confirm-body changes-body">
+        <p class="confirm-label" id="changesLabel"></p>
+        <div id="changesList"></div>
+      </div>
+    </div>
+  </dialog>
+
   <button class="settings-gear-btn" id="settingsGearBtn" type="button" aria-label="تنظیمات" title="تنظیمات">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
   </button>
