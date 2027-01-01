@@ -27,7 +27,9 @@ from . import __version__, llm, project_settings, webstore
 from .checkpoints import CheckpointManager, CheckpointStore
 from .agent import ALLOWLIST, AgentStopped, clear_allowlist, run_agent
 from .usage import add_usage, empty_usage, estimate_cost
-from .context.budget import COMPACT_AT, CONTEXT_WINDOW, context_breakdown
+from .context.budget import (COMPACT_AT, CONTEXT_WINDOW,
+                             context_breakdown, exact_record,
+                             restore_exact)
 from .context.compact import compact
 from .context.prefetch import project_snapshot
 from .context.system import build_system_prompt
@@ -233,8 +235,19 @@ class AgentSession:
 
     def _context_locked(self):
         b = context_breakdown(self.messages)
+        chat = self.chats.get(self.active_chat_id) or {}
+        totals = chat.get("usage") or empty_usage()
         return {
             **b,
+            # Exact cumulative usage of THIS conversation, persisted
+            # with the chat; a new chat starts from zero.
+            "conversation_prompt_tokens": int(
+                totals.get("prompt_tokens") or 0),
+            "conversation_completion_tokens": int(
+                totals.get("completion_tokens") or 0),
+            "conversation_total_tokens": int(
+                totals.get("prompt_tokens") or 0) + int(
+                totals.get("completion_tokens") or 0),
             "window": CONTEXT_WINDOW,
             "compact_at": COMPACT_AT,
         }
@@ -267,6 +280,8 @@ class AgentSession:
             "timeline": [],
             "first_turn": True,
             "allowlist": [],
+            "usage": empty_usage(),
+            "exact_context": None,
         }
 
     def _normalise_chat_locked(self, raw, now):
@@ -335,6 +350,10 @@ class AgentSession:
             "timeline": timeline,
             "first_turn": first_turn,
             "allowlist": allowlist,
+            "usage": raw.get("usage") if isinstance(
+                raw.get("usage"), dict) else empty_usage(),
+            "exact_context": raw.get("exact_context") if isinstance(
+                raw.get("exact_context"), dict) else None,
         }
 
     def _load_chats_locked(self):
@@ -360,6 +379,7 @@ class AgentSession:
         self.messages = chat["messages"]
         self.timeline = chat["timeline"]
         self.first_turn = bool(chat.get("first_turn", True))
+        restore_exact(self.messages, chat.get("exact_context"))
         clear_allowlist()
         ALLOWLIST.update(chat.get("allowlist") or [])
 
@@ -371,6 +391,7 @@ class AgentSession:
         chat["timeline"] = self.timeline
         chat["first_turn"] = self.first_turn
         chat["allowlist"] = sorted(ALLOWLIST)
+        chat["exact_context"] = exact_record(self.messages)
 
     def _persist_locked(self):
         if not self.state_dir:
@@ -471,6 +492,9 @@ class AgentSession:
         chat["timeline"] = self.timeline
         chat["first_turn"] = True
         chat["allowlist"] = []
+        chat["usage"] = empty_usage()
+        chat["exact_context"] = None
+        restore_exact(self.messages, None)
         chat["updated_at"] = time.time()
 
     def _add_note_locked(self, content, tone="info"):
@@ -1021,12 +1045,11 @@ class AgentSession:
                 # timeline noise needed.
                 return
             elif kind == "compacted":
-                before = data.get("before", 0)
-                after = data.get("after", 0)
                 self._touch_active_locked()
                 self._persist_locked()
                 self._add_note_locked(
-                    f"تاریخچه به‌طور خودکار فشرده شد: {before:,} → {after:,} توکن",
+                    "تاریخچه به‌طور خودکار فشرده شد؛ اندازهٔ دقیق بعد از "
+                    "فراخوانی بعدی مدل معلوم می‌شود.",
                     tone="info")
 
     # ------------------------------------------------------------------
@@ -1132,7 +1155,6 @@ class AgentSession:
                 raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
             self.busy = True
             self.stop_event.clear()
-            before = context_breakdown(self.messages)["total"]
             self._emit_locked({"type": "turn_start"})
         error = None
         new_messages = None
@@ -1154,10 +1176,10 @@ class AgentSession:
                         "باید بیش از ۶ پیام اخیر وجود داشته باشد.", tone="info")
                 else:
                     self.messages[:] = new_messages
-                    after = context_breakdown(self.messages)["total"]
                     self._add_note_locked(
-                        f"تاریخچه فشرده شد: {before:,} → {after:,} توکن "
-                        "(سیستم‌پرامپت + خلاصه + پیام‌های اخیر حفظ شد).",
+                        "تاریخچه فشرده شد "
+                        "(سیستم‌پرامپت + خلاصه + پیام‌های اخیر حفظ شد)؛ "
+                        "اندازهٔ دقیق بعد از فراخوانی بعدی مدل معلوم می‌شود.",
                         tone="good")
                     compacted = True
                 self._touch_active_locked()

@@ -11,7 +11,7 @@ from .checkpoints import CheckpointManager, CheckpointStore
 from .agent import ALLOWLIST, AgentStopped, run_agent
 from .usage import add_usage, empty_usage, format_usage
 from .context.budget import (COMPACT_AT, CONTEXT_WINDOW, context_breakdown,
-                             context_report)
+                             context_report, exact_record, restore_exact)
 from .context.compact import compact
 from .context.prefetch import project_snapshot
 from .context.system import build_system_prompt
@@ -47,15 +47,21 @@ def _reconfigure_stdout():
             pass
 
 
-def _print_context(messages):
+def _print_context(messages, usage=None):
     print(context_report(messages))
     b = context_breakdown(messages)
-    print(f"  system prompt ....... {b['system']:,} tok "
-          f"(identity + env + git + AGENTS.md)")
-    print(f"  tool definitions .... {b['tools']:,} tok "
-          f"(sent with every call)")
-    print(f"  conversation ........ {b['conversation']:,} tok "
-          f"({b['messages']} messages)")
+    if b["total"] is None:
+        print("  exact size unknown until the first model call "
+              f"({b['messages']} messages)")
+    else:
+        print(f"  last call input ..... {b['prompt_tokens']:,} tok")
+        print(f"  last call output .... {b['completion_tokens']:,} tok")
+        print(f"  messages ............ {b['messages']}")
+    totals = usage or empty_usage()
+    total_in = int(totals.get("prompt_tokens") or 0)
+    total_out = int(totals.get("completion_tokens") or 0)
+    print(f"  conversation total .. {total_in + total_out:,} tok "
+          f"(input {total_in:,} + output {total_out:,}, all turns)")
 
 
 def _print_checkpoints(store):
@@ -99,15 +105,13 @@ def _rollback(store, selector):
 
 
 def _compact_now(messages):
-    before = context_breakdown(messages)["total"]
     new_messages = compact(messages)
     if new_messages is messages:
         print("nothing to compact yet (need more than 6 recent messages)")
         return
     messages[:] = new_messages
-    after = context_breakdown(messages)["total"]
-    print(f"compacted {before:,} → {after:,} tokens "
-          f"(system prompt + summary + recent tail kept)")
+    print("compacted (system prompt + summary + recent tail kept); "
+          "exact size unknown until the next model call")
 
 
 def _parse_args(argv):
@@ -216,6 +220,7 @@ def main(argv=None):
         session = chosen
         messages = session["messages"]
         session_usage = session.setdefault("usage", empty_usage())
+        restore_exact(messages, session.get("exact_context"))
         print(f"resumed session {session['id']}: {session.get('title', '')}")
     first_turn = [len(messages) <= 1]
     memory_loaded = "# Project instructions" in messages[0]["content"]
@@ -233,6 +238,7 @@ def main(argv=None):
     def persist():
         session["messages"] = messages
         session["usage"] = session_usage
+        session["exact_context"] = exact_record(messages)
         session["updated_at"] = time.time()
         if not session.get("title"):
             first_user = next((m.get("content", "") for m in messages
@@ -325,7 +331,7 @@ def main(argv=None):
             print(HELP)
             continue
         if text == "/context":
-            _print_context(messages)
+            _print_context(messages, session_usage)
             continue
         if text == "/compact":
             try:
@@ -366,6 +372,7 @@ def main(argv=None):
                 session = chosen
                 messages = session["messages"]
                 session_usage = session.setdefault("usage", empty_usage())
+                restore_exact(messages, session.get("exact_context"))
                 first_turn[0] = False
                 print(f"resumed session {session['id']}: "
                       f"{session.get('title', '')}")

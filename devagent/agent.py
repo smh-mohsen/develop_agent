@@ -14,7 +14,8 @@ import os
 from types import SimpleNamespace
 
 from . import project_settings
-from .context.budget import calibrate, count_context, count_messages
+from .context.budget import (calibrate, count_context, count_messages,
+                             record_exact_usage)
 from .context.compact import maybe_compact
 from .llm import client, MODEL
 from .tools import shell as shell_tool
@@ -211,6 +212,14 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
                     # once non-streaming (reasoning is never surfaced
                     # as the answer) and merge both usages.
                     plain = _call_model(messages, specs)
+                    # Anchor/calibration need the last call's prompt
+                    # size, not the merged two-call usage total.
+                    plain["last_prompt_tokens"] = (
+                        plain["usage"]["prompt_tokens"]
+                        if plain["usage"] else None)
+                    plain["last_completion_tokens"] = (
+                        plain["usage"]["completion_tokens"]
+                        if plain["usage"] else None)
                     if resp["usage"] and plain["usage"]:
                         plain["usage"] = {
                             k: resp["usage"][k] + plain["usage"][k]
@@ -234,11 +243,23 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
                 raise
         usage = resp["usage"]
         if usage is not None:
-            calibrate(estimated, usage["prompt_tokens"] or None)
+            last_prompt = (resp.get("last_prompt_tokens")
+                           if resp.get("last_prompt_tokens") is not None
+                           else usage["prompt_tokens"] or None)
+            last_completion = (resp.get("last_completion_tokens")
+                               if resp.get("last_completion_tokens")
+                               is not None
+                               else usage["completion_tokens"])
+            calibrate(estimated, last_prompt,
+                      messages=messages, specs=specs)
+            record_exact_usage(messages, last_prompt, last_completion)
             if usage_out is not None:
                 for k, v in usage.items():
                     usage_out[k] = usage_out.get(k, 0) + v
             emit("usage", **usage)
+        else:
+            # No usage from the provider: exact size is unknown.
+            record_exact_usage(messages, None, None)
         finish = resp["finish_reason"]
         content = resp["content"]
         entry = {"role": "assistant"}
