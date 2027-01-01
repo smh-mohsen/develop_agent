@@ -19,10 +19,10 @@ OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شو�
 ## چه چیزهایی پیاده‌سازی شده؟
 
 **هفتهٔ ۵ — ابزارها و مجوزها**
-- سیزده ابزار با قرارداد سخت‌گیرانه (`additionalProperties: false`): `read_file`،
+- چهارده ابزار با قرارداد سخت‌گیرانه (`additionalProperties: false`): `read_file`،
   `write_file`، `edit_file`، `run_bash`، `background_list`،
   `background_output`، `background_stop`، `glob_files`، `web_fetch`،
-  `web_search`، `task`، `remember`، `grep_search`
+  `web_search`، `task`، `remember`، `skill`، `grep_search`
 - خواندن/نوشتن فایل با خط‌شماره، سقف ۲۰۰۰ خط و ۲۵۶ کیلوبایت، و `READ_STATE`
   برای اجبار «اول بخوان، بعد بنویس/ویرایش کن»
 - شش گارد `edit_file`: رشتهٔ یکسان، فایل ناموجود، فایل خوانده‌نشده، تغییر فایل
@@ -154,6 +154,29 @@ OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شو�
   می‌کند تا در گفتگوهای بعدی خوانده شود؛ در بخش «حافظه» تنظیمات وب
   وضعیت فایل‌های دستور دیده و یادداشت‌ها ویرایش/حذف می‌شوند و در
   ترمینال `/memory` همان را نشان می‌دهد
+- مهارت‌ها (skills): دستورالعمل تخصصی کار خاص در پوشهٔ
+  `.devagent/skills/<name>/SKILL.md` پروژه یا `~/.devagent/skills/` کاربر
+  (در هم‌نامی، مهارت پروژه مقدم است). فقط نام و توضیح مهارت‌ها در
+  سیستم‌پرامپت می‌نشیند و ایجنت متن کامل را وقتی کار به آن مربوط شد با
+  ابزار `skill` می‌خواند؛ تا لازم نشود توکنی نمی‌گیرد. خواندنش مجوز
+  نمی‌خواهد چون فقط فایل دستور محلی است، ولی قانون‌هایی مثل
+  `Skill(deploy)` می‌توانند بپرسند یا رد کنند و در حالت برنامه‌ریز/
+  بازبینی و زیرایجنت هم در دسترس است. در بخش «مهارت‌ها» تنظیمات وب
+  ساخته/ویرایش/حذف می‌شوند و در ترمینال `/skills` فهرستشان را نشان
+  می‌دهد. هشدار: مهارت پروژه دستور ایجنت می‌شود؛ در ریپویی که خودتان
+  ننوشته‌اید، پیش از اجرا پوشهٔ `.devagent/skills/` را مثل `AGENTS.md`
+  بازبینی کنید. نمونه:
+
+  ```markdown
+  ---
+  name: deploy
+  description: Deploy this project to the server and verify it
+  ---
+
+  1. Run the full test suite; stop if anything fails.
+  2. Build the image, transfer it, recreate only the changed services.
+  3. Curl the health endpoint and report the result.
+  ```
 - قالب‌های آمادهٔ پرامپت: دوازده قالب معروف مهندسی پرامپت برای کدنویسی
   (توضیح کد، بازبینی کد، رفع باگ نظام‌مند، نوشتن تست، بازنویسی امن،
   طراحی پیش از کد، استدلال قدم‌به‌قدم، نقش متخصص، خروجی ساخت‌یافته،
@@ -191,6 +214,7 @@ OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شو�
 │   ├── webstore.py              # ذخیرهٔ محلی تنظیمات و تاریخچهٔ گفتگوها (JSON)
 │   ├── project_settings.py      # قوانین مجوز + قلاب‌ها + سرورهای MCP (.devagent/settings.json)
 │   ├── mcp.py                   # کلاینت MCP: stdio و streamable HTTP، فقط stdlib
+│   ├── skills.py                # مهارت‌ها: کشف، بارگذاری هنگام نیاز، CRUD
 │   ├── prompt_templates.py      # قالب‌های آمادهٔ مهندسی پرامپت + قالب‌های شخصی
 │   ├── images.py                # اعتبارسنجی تصویر + بخش‌های چندوجهی پیام
 │   ├── checkpoints.py           # فایل‌های تغییرکرده هر نوبت و rollback
@@ -198,7 +222,7 @@ OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شو�
 │   ├── web/                     # فرانت‌اند بدون build: index.html, app.css, app.js, favicon.svg
 │   │   └── fonts/               # Vazirmatn و JetBrains Mono (همراه مجوزها)
 │   ├── tools/
-│   │   ├── specs.py             # سیزده Tool Spec
+│   │   ├── specs.py             # چهارده Tool Spec
 │   │   ├── fs.py                # read_file, write_file, READ_STATE
 │   │   ├── edit.py              # edit_file با شش گارد
 │   │   ├── shell.py             # run_bash
@@ -213,7 +237,7 @@ OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شو�
 │       ├── compact.py           # compact / maybe_compact
 │       └── prefetch.py          # project_snapshot
 ├── examples/buggy_repo/         # باگ عمدی parse_duration + AGENTS.md + verify.py
-└── tests/                       # ۳۰۴ تست با pytest (مدل شبیه‌سازی‌شده + سرور محلی آزمایشی)
+└── tests/                       # ۳۱۶ تست با pytest (مدل شبیه‌سازی‌شده + سرور محلی آزمایشی)
 ```
 
 ## نصب
@@ -719,7 +743,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-۳۰۴ تست بدون تماس واقعی با API اجرا می‌شوند (پاسخ‌های مدل شبیه‌سازی شده‌اند) و
+۳۱۶ تست بدون تماس واقعی با API اجرا می‌شوند (پاسخ‌های مدل شبیه‌سازی شده‌اند) و
 این‌ها را پوشش می‌دهند: قرارداد ابزارها، همهٔ گاردهای `edit_file`، بریدن و
 timeout شل، الگوهای خطرناک و allowlist، ترتیب `AGENTS.md`، اسمبل سیستم‌پرامپت،
 گزارش `/context`، فشرده‌سازی و مرز امن tool call، pre-fetch، تنظیمات اتصال

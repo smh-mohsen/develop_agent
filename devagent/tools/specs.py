@@ -101,6 +101,14 @@ TOOL_SPECS = [
          "the project that will matter later. One short factual sentence; "
          "never secrets, credentials, or transient task state.",
          {"note": {"type": "string"}}, ["note"]),
+    spec("skill",
+         "Load the full instructions of one skill by name. Skills are "
+         "listed in the system prompt with descriptions only; when a "
+         "task matches a description, load that skill BEFORE acting "
+         "and follow its instructions for the task.",
+         {"name": {"type": "string",
+                   "description": "skill name from the system prompt list"}},
+         ["name"]),
     spec("grep_search",
          "Search file contents with a regex. Returns matching lines with "
          "file:line refs. Use this instead of running grep in run_bash.",

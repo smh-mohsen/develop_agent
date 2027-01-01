@@ -28,6 +28,11 @@
 #   pass through this same gate, so prompting for the delegation too
 #   would double-ask. A project rule (Task / Task(explore)) can still
 #   ask or deny it.
+# - Skills (skill) only read a local instruction file the user placed
+#   (project .devagent/skills/ or ~/.devagent/skills/), so loading is
+#   allowed without asking; a rule (Skill / Skill(<name>)) can ask or
+#   deny it. The body then directs the agent like AGENTS.md, so a
+#   cloned repo's skills deserve the same review as its AGENTS.md.
 # - Memory (remember) writes .devagent/memory.md, so it asks like a
 #   write; "always" remembers it for the session. A rule
 #   (Remember / Remember(<glob>)) can allow/ask/deny it.
@@ -43,7 +48,7 @@ from .. import project_settings
 from .paths import classify_path, project_root
 
 SAFE_TOOLS = {"read_file", "glob_files", "grep_search",
-              "background_list", "background_output"}
+              "background_list", "background_output", "skill"}
 FILE_TOOLS = {"read_file", "write_file", "edit_file"}
 INTERPRETERS = {"python", "python3", "py", "node", "deno", "bun", "ruby",
                 "perl", "php", "bash", "sh", "zsh", "fish", "powershell",
@@ -241,6 +246,8 @@ def classify(tool, args, allowlist, rules=None, settings_error=None):
                               "(network request leaves this machine)")
     if tool == "task":
         return Decision.ALLOW, "delegate to subagent (its tools still ask)"
+    if tool == "skill":
+        return Decision.ALLOW, "load local skill instructions (read-only)"
     if tool == "remember":
         if _allowlisted(tool, args, allowlist):
             return Decision.ALLOW, "allowlisted memory write (this session)"

@@ -334,6 +334,7 @@
           <button class="settings-menu-item" type="button" data-settings-menu="mcp">سرورهای MCP</button>
           <button class="settings-menu-item" type="button" data-settings-menu="memory">حافظه</button>
           <button class="settings-menu-item" type="button" data-settings-menu="prompts">قالب‌های پرامپت</button>
+          <button class="settings-menu-item" type="button" data-settings-menu="skills">مهارت‌ها</button>
         </nav>
         <div class="settings-content">
           <section class="settings-section" data-settings-section="connection" aria-labelledby="connectionTitle">
@@ -451,6 +452,13 @@
             <div class="project-settings-actions">
               <button class="btn btn-settings-save" id="savePromptTemplatesBtn" type="button">ذخیرهٔ قالب‌ها</button>
             </div>
+          </section>
+          <section class="settings-section" data-settings-section="skills" aria-labelledby="skillsTitle" hidden>
+            <h3 id="skillsTitle">مهارت‌ها</h3>
+            <p class="settings-intro">مهارت دستورالعمل تخصصی یک کار خاص است: فقط نام و توضیحش در زمینهٔ ایجنت می‌نشیند و متن کاملش وقتی کار به آن مربوط شد خوانده می‌شود، پس تا لازم نشود توکنی نمی‌گیرد. مهارت پروژه در <code dir="ltr">.devagent/skills/&lt;name&gt;/SKILL.md</code> و مهارت شخصی در <code dir="ltr">~/.devagent/skills/</code> است؛ در هم‌نامی، مهارت پروژه مقدم است. نام با حروف کوچک انگلیسی و خط تیره باشد. هشدار: مهارت پروژه‌ای که از ریپوی دیگری آمده دستور ایجنت می‌شود؛ پیش از اجرا در ریپوی ناآشنا، پوشهٔ مهارت‌هایش را مثل <code dir="ltr">AGENTS.md</code> بازبینی کنید.</p>
+            <div class="prompt-template-list" id="skillList"></div>
+            <button class="btn btn-ghost btn-sm" id="addSkillBtn" type="button">+ افزودن مهارت</button>
+            <div class="settings-error" id="skillsError" role="alert" hidden></div>
           </section>
         </div>
       </div>

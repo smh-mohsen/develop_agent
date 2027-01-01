@@ -36,6 +36,7 @@ from .tools.background import (background_list, background_output,
 from .tools.shell import run_bash
 from .tools.web import web_fetch, web_search, WebError
 from .context.memory import append_note, find_repo_root, memory_path
+from .skills import load_skill
 from .tools.specs import TOOL_SPECS
 
 MAX_STEPS = 40
@@ -56,7 +57,7 @@ ALLOWLIST = set()  # grows as the user says "always allow"
 # because a URL/query leaves the machine (see permissions.py).
 READ_ONLY_TOOLS = {"read_file", "glob_files", "grep_search",
                    "background_list", "background_output",
-                   "web_fetch", "web_search",
+                   "web_fetch", "web_search", "skill",
                    # task stays in plan/review, but dispatch only lets
                    # explore (read-only) subagents run there.
                    "task"}
@@ -98,6 +99,9 @@ TOOLS = {  # name -> python function
     # project_root() is the isolated copy inside a general subagent,
     # so a remembered note merges back like any other file change.
     "remember": lambda note: append_note(note, project_dir=project_root()),
+    # project_root() is the isolated copy inside a general subagent,
+    # which carries the project's .devagent/skills with it.
+    "skill": lambda name: load_skill(name, project_dir=project_root()),
 }
 
 
