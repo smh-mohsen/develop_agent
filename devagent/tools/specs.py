@@ -80,7 +80,11 @@ TOOL_SPECS = [
          "(search/read/web); general can also edit and run commands, with "
          "the same permission prompts. Use for independent investigation "
          "or a separable chunk of work; issue several task calls in one "
-         "turn to run them in parallel. The task text must carry every "
+         "turn to run them in parallel, partitioning files so no two "
+         "parallel subagents share a file (a general subagent edits an "
+         "isolated copy; its changes merge back on success and a file "
+         "also changed in the main tree is a reported conflict, never "
+         "overwritten). The task text must carry every "
          "fact and constraint the subagent needs -- it cannot see this "
          "conversation. Subagents cannot delegate further.",
          {"task": {"type": "string",
