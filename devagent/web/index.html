@@ -136,10 +136,10 @@
             <textarea id="promptInput" name="prompt" rows="1" role="combobox" aria-autocomplete="list" aria-controls="slashMenu" aria-expanded="false" placeholder="هر کاری هست بپرس، برای دیدن دستورها / را تایپ کنید…" disabled></textarea>
 
             <div class="composer-bar">
-              <button class="composer-icon-btn" id="attachBtn" type="button" aria-label="ضمیمه‌کردن فایل" title="ضمیمه‌کردن فایل" disabled>
+              <button class="composer-icon-btn" id="attachBtn" type="button" aria-label="ضمیمه‌کردن فایل یا تصویر" title="ضمیمه‌کردن فایل یا تصویر" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
               </button>
-              <input type="file" id="fileInput" multiple hidden>
+              <input type="file" id="fileInput" multiple hidden accept="image/png,image/jpeg,image/webp,image/gif,text/*,.md,.py,.js,.ts,.json,.toml,.yaml,.yml,.csv,.html,.css">
 
               <div class="combo" id="modeCombo">
                 <button class="combo-btn" id="modeBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="modeMenu" title="حالت ایجنت">

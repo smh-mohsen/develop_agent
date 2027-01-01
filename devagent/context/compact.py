@@ -2,6 +2,9 @@
 # turns into one message and keep the recent ones verbatim. The summary prompt
 # is structured: we tell the model EXACTLY what to preserve, because a vague
 # "summarize this" loses the one decision the next turn depends on.
+import copy
+
+from ..images import strip_images
 from ..llm import client, MODEL
 from .budget import COMPACT_AT, count_context, count_messages
 
@@ -52,6 +55,11 @@ def compact(messages, force=False):
     if cut <= 0:  # everything is one indivisible recent tool-call block
         return messages
     old, recent = history[:cut], history[cut:]
+    # Image payloads never reach the summarizer and do not survive
+    # compaction: each becomes a note so the summary can mention it.
+    old = copy.deepcopy(old)
+    dropped_images = strip_images(
+        old, note="[image attached by the user; omitted in compaction]")
     # summarize the OLD turns with the structured prompt
     resp = client.chat.completions.create(
         model=MODEL,
@@ -60,9 +68,13 @@ def compact(messages, force=False):
     if not summary:
         # An empty summary must never replace real history.
         raise ValueError("compaction returned an empty summary")
+    note = (f"\n\n[{dropped_images} attached image(s) were dropped "
+            "by compaction; only their description in the summary "
+            "remains.]" if dropped_images else "")
     boundary = {"role": "user", "content":
                 "[Earlier conversation was compacted to save context. Summary follows.]\n\n"
-                + summary + "\n\n[End of summary. Recent messages continue verbatim.]"}
+                + summary + note
+                + "\n\n[End of summary. Recent messages continue verbatim.]"}
     return [system, boundary, *recent]  # system + summary + recent tail
 
 

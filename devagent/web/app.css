@@ -2298,6 +2298,14 @@ svg {
   font-size: 0.68rem;
 }
 
+.attachment-thumb {
+  width: 34px;
+  height: 34px;
+  object-fit: cover;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+}
+
 .attachment-name {
   font-family: var(--font-mono);
   color: var(--ink);
@@ -2548,6 +2556,13 @@ svg {
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.12);
   font-size: 0.66rem;
+}
+
+.user-attachment-thumb {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
 }
 
 .user-attachment-name {

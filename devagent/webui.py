@@ -23,10 +23,12 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, llm, project_settings, prompt_templates, webstore
+from . import (__version__, images as images_mod, llm, project_settings,
+               prompt_templates, webstore)
 from .checkpoints import CheckpointManager, CheckpointStore
 from .mcp import McpManager
-from .agent import ALLOWLIST, AgentStopped, clear_allowlist, run_agent
+from .agent import (ALLOWLIST, AgentStopped, VisionNotSupported,
+                    clear_allowlist, run_agent)
 from .usage import add_usage, empty_usage, estimate_cost
 from .context.budget import (COMPACT_AT, CONTEXT_WINDOW,
                              context_breakdown, exact_record,
@@ -86,16 +88,29 @@ def _git_branch(cwd):
 
 
 def _normalise_attachments(attachments):
-    """Validate browser-provided text attachments (never trust the client)."""
+    """Validate browser attachments; return (text_files, images).
+
+    Never trust the client: text files are size/NUL-checked here and
+    images go through images.validate_images (magic bytes + caps).
+    """
     if attachments is None:
-        return []
+        return [], []
     if not isinstance(attachments, list):
         raise ValueError("فهرست فایل‌های ضمیمه معتبر نیست.")
-    if len(attachments) > MAX_ATTACHMENTS:
+    if len(attachments) > MAX_ATTACHMENTS + images_mod.MAX_IMAGES:
+        raise ValueError(
+            f"حداکثر {MAX_ATTACHMENTS} فایل و "
+            f"{images_mod.MAX_IMAGES} تصویر می‌توانید ضمیمه کنید.")
+    raw_images = [a for a in attachments
+                  if isinstance(a, dict)
+                  and (a.get("kind") == "image" or "data_url" in a)]
+    raw_texts = [a for a in attachments if a not in raw_images]
+    if len(raw_texts) > MAX_ATTACHMENTS:
         raise ValueError(f"حداکثر {MAX_ATTACHMENTS} فایل می‌توانید ضمیمه کنید.")
+    images = images_mod.validate_images(raw_images)
     result = []
     total = 0
-    for raw in attachments:
+    for raw in raw_texts:
         if not isinstance(raw, dict):
             raise ValueError("ساختار فایل ضمیمه معتبر نیست.")
         name = raw.get("name")
@@ -118,7 +133,7 @@ def _normalise_attachments(attachments):
         if total > MAX_ATTACHMENT_TOTAL:
             raise ValueError("حجم مجموع فایل‌های ضمیمه بیش از حد مجاز است.")
         result.append({"name": name, "content": content, "size": len(content)})
-    return result
+    return result, images
 
 
 def _format_attachments(attachments):
@@ -495,11 +510,18 @@ class AgentSession:
         if not self.state_dir:
             return
         self._sync_active_locked()
+        chats = []
+        for cid in sorted(self.chats,
+                          key=lambda key: self.chats[key]["created_at"]):
+            chat = self.chats[cid]
+            # Oversized image payloads are not kept on disk (see
+            # images.stored_messages); the live session keeps them.
+            chats.append({**chat, "messages": images_mod.stored_messages(
+                chat.get("messages") or [])})
         payload = {
             "version": 1,
             "active_chat_id": self.active_chat_id,
-            "chats": [self.chats[cid] for cid in sorted(
-                self.chats, key=lambda key: self.chats[key]["created_at"])],
+            "chats": chats,
         }
         try:
             webstore.save_chats(self.state_dir, self.cwd, payload)
@@ -983,8 +1005,8 @@ class AgentSession:
         if not isinstance(text, str):
             raise ValueError("متن پیام باید رشته باشد.")
         text = text.strip()
-        normalised_attachments = _normalise_attachments(attachments)
-        if not text and not normalised_attachments:
+        normalised_attachments, images = _normalise_attachments(attachments)
+        if not text and not normalised_attachments and not images:
             raise ValueError("empty message")
         with self.lock:
             if self.closed:
@@ -995,7 +1017,9 @@ class AgentSession:
             self.stop_event.clear()
             chat = self.chats[self.active_chat_id]
             if chat.get("title") == DEFAULT_CHAT_TITLE:
-                title_source = text or normalised_attachments[0]["name"]
+                title_source = text or (
+                    normalised_attachments[0]["name"]
+                    if normalised_attachments else images[0]["name"])
                 chat["title"] = _derive_title(title_source)
             chat["updated_at"] = time.time()
             parts = []
@@ -1015,13 +1039,20 @@ class AgentSession:
             else:
                 content = text
             self.first_turn = False
+            if images:
+                content = images_mod.content_parts(content, images)
             self.messages.append({"role": "user", "content": content})
             item = {"id": self._new_id_locked(), "kind": "user",
                     "content": text, "prefetched": prefetched}
-            if normalised_attachments:
+            if normalised_attachments or images:
                 item["attachments"] = [
                     {"name": att["name"], "size": att["size"]}
-                    for att in normalised_attachments]
+                    for att in normalised_attachments] + [
+                    {"name": img["name"], "size": img["size"],
+                     "kind": "image",
+                     **({"thumbnail": thumb} if (thumb :=
+                         images_mod.thumbnail_of(img)) else {})}
+                    for img in images]
             self.timeline.append(item)
             self._emit_locked({"type": "item", "item": copy.deepcopy(item)})
             self._emit_locked({"type": "turn_start",
@@ -1029,8 +1060,9 @@ class AgentSession:
                                "title": chat["title"]})
             self._persist_locked()
             turn_chat_id = self.active_chat_id
-            turn_label = text or (normalised_attachments[0]["name"]
-                                  if normalised_attachments else "")
+            turn_label = text or (
+                normalised_attachments[0]["name"] if normalised_attachments
+                else images[0]["name"] if images else "")
         worker = threading.Thread(
             target=self._run_turn, args=(turn_chat_id, turn_label),
             name="devagent-turn", daemon=True)
@@ -1069,6 +1101,10 @@ class AgentSession:
             answer = run_agent(self.messages, self.ask_user, **kwargs)
         except AgentStopped:
             answer = "[stopped: قطع شد]"
+        except VisionNotSupported as e:
+            error = ("مدل فعلی ورودی تصویر را پشتیبانی نمی‌کند. "
+                     "پیام شما نگه داشته شد؛ برای پرسش دربارهٔ تصویر "
+                     f"مدل بینایی انتخاب کنید. ({e})")
         except Exception as e:  # API/network failure is shown, not fatal
             error = f"{type(e).__name__}: {e}"
         with self.lock:
@@ -1466,13 +1502,13 @@ class WebHandler(BaseHTTPRequestHandler):
     def _send_error_json(self, code, error, message):
         self._send_json(code, {"error": error, "message": message})
 
-    def _read_json(self):
+    def _read_json(self, max_bytes=1_000_000):
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         try:
             length = int(self.headers.get("Content-Length") or "0")
         except ValueError:
             raise ValueError("invalid Content-Length")
-        if length < 0 or length > 1_000_000:
+        if length < 0 or length > max_bytes:
             raise ValueError("request body too large")
         # Read the body before rejecting the content type so clients get a
         # clean error response instead of a connection reset on Windows.
@@ -1693,7 +1729,10 @@ class WebHandler(BaseHTTPRequestHandler):
             self._send_error_json(403, "bad_origin", "Origin is not allowed")
             return
         try:
-            data = self._read_json()
+            # Chat may carry up to ~10 MB of images (base64-inflated);
+            # every other endpoint keeps the small cap.
+            data = self._read_json(
+                max_bytes=16_000_000 if path == "/api/chat" else 1_000_000)
         except ValueError as e:
             self.close_connection = True
             self._send_error_json(400, "bad_request", str(e))

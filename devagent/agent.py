@@ -22,6 +22,7 @@ from .context.budget import (calibrate, count_context, count_messages,
                              record_exact_usage)
 from .context.compact import maybe_compact
 from .context.system import build_system_prompt
+from .images import messages_have_images, strip_images
 from .llm import client, MODEL
 from .tools import shell as shell_tool
 from .tools.edit import edit_file
@@ -64,6 +65,25 @@ OVERFLOW_MARKERS = ("context_length", "context length", "maximum context",
 
 class AgentStopped(Exception):
     """User pressed stop; history is repaired before this propagates."""
+
+
+class VisionNotSupported(Exception):
+    """The provider/model rejected image input.
+
+    Image payloads are stripped from history (replaced by a note) before
+    this propagates, so the user's message stays and later turns do not
+    keep failing on the same image.
+    """
+
+
+VISION_MARKERS = ("image_url", "image input", "vision", "multimodal",
+                  "does not support image", "unsupported content type",
+                  "content parts", "invalid content type")
+
+
+def _is_vision_error(exc):
+    text = f"{type(exc).__name__}: {exc}".lower()
+    return any(m in text for m in VISION_MARKERS)
 
 
 TOOLS = {  # name -> python function
@@ -299,6 +319,16 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
             try:
                 resp = call_model()
             except Exception as e:
+                if _is_vision_error(e) and messages_have_images(messages):
+                    strip_images(
+                        messages,
+                        note="[image attached by the user; the current "
+                             "model does not support image input]")
+                    raise VisionNotSupported(
+                        "the current model/provider does not support "
+                        f"image input ({type(e).__name__}: {e}). "
+                        "Your message was kept; switch to a vision "
+                        "model to ask about the image.") from e
                 if _is_overflow(e) and not overflow_retried:
                     overflow_retried = True
                     compacted = maybe_compact(messages, force=True)

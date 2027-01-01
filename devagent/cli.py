@@ -7,11 +7,12 @@ import sys
 import time
 import uuid
 
-from . import __version__, llm, prompt_templates, webstore
+from . import __version__, images as images_mod, llm, prompt_templates, webstore
 from .mcp import McpManager
 from .tools.background import MANAGER as BG_MANAGER
 from .checkpoints import CheckpointManager, CheckpointStore
-from .agent import ALLOWLIST, AgentStopped, run_agent
+from .agent import (ALLOWLIST, AgentStopped, VisionNotSupported,
+                    run_agent)
 from .usage import add_usage, empty_usage, format_usage
 from .context.budget import (COMPACT_AT, CONTEXT_WINDOW, context_breakdown,
                              context_report, exact_record, restore_exact)
@@ -38,6 +39,8 @@ HELP = """Commands:
   /bg stop ID    stop a background process
   /memory    show instruction files and memory notes
   /prompts   list prompt templates; /prompts ID fills one into the next line
+  /image PATH  attach an image (png/jpg/webp/gif) to the next message;
+               /image lists pending, /image clear drops them
   /help      show this help
   /exit      quit
 
@@ -334,14 +337,16 @@ def main(argv=None):
         return text
 
     def persist():
-        session["messages"] = messages
+        # Oversized image payloads stay in the live session only.
+        session["messages"] = images_mod.stored_messages(messages)
         session["usage"] = session_usage
         session["exact_context"] = exact_record(messages)
         session["updated_at"] = time.time()
         if not session.get("title"):
-            first_user = next((m.get("content", "") for m in messages
+            first_user = next((images_mod.text_of(m.get("content"))
+                               for m in messages
                                if m.get("role") == "user"), "")
-            session["title"] = str(first_user).splitlines()[-1][:60] \
+            session["title"] = first_user.splitlines()[-1][:60] \
                 if first_user else ""
         try:
             sessions = [x for x in webstore.load_sessions(state_dir,
@@ -352,8 +357,13 @@ def main(argv=None):
         except OSError:
             pass  # persistence must never break the REPL
 
-    def run_turn(text):
-        messages.append({"role": "user", "content": user_content(text)})
+    pending_images = []
+
+    def run_turn(text, images=None):
+        content = user_content(text)
+        if images:
+            content = images_mod.content_parts(content, images)
+        messages.append({"role": "user", "content": content})
         streamed = []
         turn_usage = empty_usage()
 
@@ -396,6 +406,11 @@ def main(argv=None):
                 mcp_manager=mcp_manager,
                 max_parallel_subagents=turn_settings[
                     webstore.MAX_PARALLEL_SUBAGENTS_KEY])
+        except VisionNotSupported as e:
+            print(f"\ndevagent: {e}", file=sys.stderr)
+            add_usage(session_usage, turn_usage)
+            persist()
+            return False
         except (KeyboardInterrupt, AgentStopped):
             print("\n[interrupted]")
             add_usage(session_usage, turn_usage)
@@ -573,10 +588,40 @@ def main(argv=None):
                     print("template filled — edit it in the next line, "
                           "then press Enter to send.")
             continue
+        if text == "/image" or text.startswith("/image "):
+            arg = text[len("/image"):].strip().strip('"').strip("'")
+            if not arg:
+                if pending_images:
+                    for img in pending_images:
+                        print(f"  attached: {img['name']} "
+                              f"({img['size']:,} bytes)")
+                    print("they go with your next message")
+                else:
+                    print("no image attached — /image PATH attaches one "
+                          "to the next message")
+            elif arg == "clear":
+                pending_images.clear()
+                print("pending images cleared")
+            elif len(pending_images) >= images_mod.MAX_IMAGES:
+                print(f"max {images_mod.MAX_IMAGES} images per message")
+            else:
+                try:
+                    image = images_mod.load_image_file(
+                        os.path.expanduser(arg))
+                except ValueError as e:
+                    print(f"devagent: {e}")
+                else:
+                    pending_images.append(image)
+                    print(f"attached {image['name']} "
+                          f"({image['size']:,} bytes) — "
+                          "it goes with your next message")
+            continue
         if text.startswith("/"):
             print(f"unknown command: {text} — type /help")
             continue
-        run_turn(text)
+        images = list(pending_images)
+        pending_images.clear()
+        run_turn(text, images=images)
         if ALLOWLIST:
             print(f"\x1b[2m(remembered for this session: "
                   f"{', '.join(sorted(ALLOWLIST))})\x1b[0m")

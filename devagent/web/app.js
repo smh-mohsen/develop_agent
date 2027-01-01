@@ -212,6 +212,10 @@
   const MAX_ATTACHMENT_FILES = 5;
   const MAX_ATTACHMENT_CHARS = 200000;
   const MAX_ATTACHMENT_TOTAL = 400000;
+  const MAX_IMAGES = 4;
+  const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+  const MAX_IMAGE_TOTAL_BYTES = 10 * 1024 * 1024;
+  const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
   let typingEl = null;
   let slashItems = [];
@@ -2196,7 +2200,9 @@
       const name = span("attachment-name", att.name || "file");
       name.dir = "ltr";
       name.title = att.name || "";
-      const size = span("attachment-size", `${faNum(att.size || 0)} کاراکتر`);
+      const size = span("attachment-size", att.kind === "image"
+        ? `${faNum(Math.max(1, Math.round((att.size || 0) / 1024)))} کیلوبایت`
+        : `${faNum(att.size || 0)} کاراکتر`);
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "attachment-remove";
@@ -2208,6 +2214,13 @@
         updateComposer();
         if (canSend()) els.promptInput.focus();
       });
+      if (att.kind === "image" && att.data_url) {
+        const thumb = document.createElement("img");
+        thumb.className = "attachment-thumb";
+        thumb.src = att.data_url;
+        thumb.alt = att.name || "تصویر";
+        chip.appendChild(thumb);
+      }
       chip.append(name, size, remove);
       els.attachmentList.appendChild(chip);
     });
@@ -2223,6 +2236,40 @@
     });
   }
 
+  function readFileDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(reader.error || new Error("read failed"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // Shrink big screenshots before sending: max 1568px on the long side.
+  // Small images and GIFs (animation) go as-is.
+  async function prepareImage(file) {
+    const dataUrl = await readFileDataUrl(file);
+    if (file.type === "image/gif" || file.size <= 1500000) {
+      return { data_url: dataUrl, size: file.size };
+    }
+    const img = await new Promise((resolve, reject) => {
+      const node = new Image();
+      node.onload = () => resolve(node);
+      node.onerror = reject;
+      node.src = dataUrl;
+    });
+    const scale = Math.min(1, 1568 / Math.max(img.naturalWidth, img.naturalHeight));
+    if (scale >= 1) return { data_url: dataUrl, size: file.size };
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    const outType = file.type === "image/png" ? "image/png" : "image/jpeg";
+    const out = canvas.toDataURL(outType, 0.87);
+    if (out.length >= dataUrl.length) return { data_url: dataUrl, size: file.size };
+    return { data_url: out, size: Math.round(out.length * 3 / 4) };
+  }
+
   async function addFiles(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length) return;
@@ -2230,9 +2277,41 @@
       toast("ارتباط با سرور برقرار نیست.", "error");
       return;
     }
-    let total = state.attachments.reduce((sum, att) => sum + att.content.length, 0);
+    let total = state.attachments.reduce(
+      (sum, att) => sum + (att.kind === "image" ? 0 : att.content.length), 0);
+    let imageTotal = state.attachments.reduce(
+      (sum, att) => sum + (att.kind === "image" ? att.size : 0), 0);
     for (const file of files) {
-      if (state.attachments.length >= MAX_ATTACHMENT_FILES) {
+      if (IMAGE_TYPES.includes(file.type)) {
+        const imageCount = state.attachments.filter((a) => a.kind === "image").length;
+        if (imageCount >= MAX_IMAGES) {
+          toast(`حداکثر ${faNum(MAX_IMAGES)} تصویر می‌توانید ضمیمه کنید.`, "warn", 4500);
+          continue;
+        }
+        if (file.size > MAX_IMAGE_BYTES) {
+          toast(`تصویر «${file.name}» بیش از ${faNum(5)} مگابایت است و ضمیمه نشد.`, "error", 4500);
+          continue;
+        }
+        try {
+          const prepared = await prepareImage(file);
+          if (imageTotal + prepared.size > MAX_IMAGE_TOTAL_BYTES) {
+            toast("حجم مجموع تصویرها بیش از حد مجاز است.", "warn", 4500);
+            continue;
+          }
+          imageTotal += prepared.size;
+          state.attachments.push({
+            id: `a${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            kind: "image",
+            name: file.name || "image.png",
+            data_url: prepared.data_url,
+            size: prepared.size,
+          });
+        } catch (_) {
+          toast(`خواندن تصویر «${file.name}» ممکن نشد.`, "error", 4500);
+        }
+        continue;
+      }
+      if (state.attachments.filter((a) => a.kind !== "image").length >= MAX_ATTACHMENT_FILES) {
         toast(`حداکثر ${faNum(MAX_ATTACHMENT_FILES)} فایل می‌توانید ضمیمه کنید.`, "warn", 4500);
         break;
       }
@@ -2625,7 +2704,9 @@
 
   async function submitPrompt() {
     const text = els.promptInput.value.trim();
-    const attachments = state.attachments.map(({ name, content }) => ({ name, content }));
+    const attachments = state.attachments.map((att) => att.kind === "image"
+      ? { kind: "image", name: att.name, data_url: att.data_url }
+      : { name: att.name, content: att.content });
     if ((!text && !attachments.length) || !canSend()) return;
 
     if (text.startsWith("/") && !attachments.length) {
@@ -2914,9 +2995,18 @@
       const list = div("user-attachments");
       item.attachments.forEach((att) => {
         const chip = div("user-attachment");
+        if (att.kind === "image" && att.thumbnail) {
+          const thumb = document.createElement("img");
+          thumb.className = "user-attachment-thumb";
+          thumb.src = att.thumbnail;
+          thumb.alt = att.name || "تصویر";
+          chip.appendChild(thumb);
+        }
         const name = span("user-attachment-name", att.name || "file");
         name.dir = "ltr";
-        chip.append(name, span("user-attachment-size", `${faNum(att.size || 0)} کاراکتر`));
+        chip.append(name, span("user-attachment-size", att.kind === "image"
+          ? `${faNum(Math.max(1, Math.round((att.size || 0) / 1024)))} کیلوبایت`
+          : `${faNum(att.size || 0)} کاراکتر`));
         list.appendChild(chip);
       });
       bubble.appendChild(list);
@@ -3723,6 +3813,12 @@
         e.preventDefault();
         els.composer.classList.remove("is-dragover");
         addFiles(e.dataTransfer.files);
+      });
+      els.composer.addEventListener("paste", (e) => {
+        const files = Array.from((e.clipboardData && e.clipboardData.files) || []);
+        if (!files.length) return;
+        e.preventDefault();
+        addFiles(files);
       });
     }
 
