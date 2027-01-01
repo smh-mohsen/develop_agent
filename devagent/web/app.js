@@ -109,6 +109,8 @@
     addPreHookBtn: $("addPreHookBtn"),
     postHookList: $("postHookList"),
     addPostHookBtn: $("addPostHookBtn"),
+    mcpList: $("mcpList"),
+    addMcpBtn: $("addMcpBtn"),
     projectSettingsError: $("projectSettingsError"),
     saveProjectSettingsBtn: $("saveProjectSettingsBtn"),
   };
@@ -161,7 +163,7 @@
     { name: "/compact", desc: "خلاصه‌کردن پیام‌های قدیمی و آزادکردن زمینه" },
     { name: "/new", desc: "شروع یک گفتگوی تازه" },
     { name: "/clear", desc: "پاک‌کردن گفتگوی فعال" },
-    { name: "/settings", desc: "تغییر آدرس سرویس، مدل، کلید API، قوانین و قلاب‌ها" },
+    { name: "/settings", desc: "تغییر آدرس سرویس، مدل، کلید API، قوانین، قلاب‌ها و سرورهای MCP" },
     { name: "/checkpoints", desc: "نمایش نقطه‌های بازگشت این گفتگو" },
     { name: "/help", desc: "بازکردن راهنمای دستورها" },
     { name: "/exit", desc: "راهنمای بستن Web UI" },
@@ -869,6 +871,135 @@
     list.appendChild(row);
   }
 
+  function mcpTextInput(className, label, placeholder, value) {
+    const input = document.createElement("input");
+    input.className = className;
+    input.type = "text";
+    input.dir = "ltr";
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    input.placeholder = placeholder;
+    input.setAttribute("aria-label", label);
+    input.value = value || "";
+    return input;
+  }
+
+  function addMcpRow(name, cfg, status) {
+    if (!els.mcpList) return;
+    cfg = cfg || {};
+    const isHttp = Boolean(cfg.url);
+    const row = div("mcp-row");
+    const head = div("mcp-row-head");
+    const nameInput = mcpTextInput("mcp-name", "نام سرور MCP", "files", name);
+    const transport = document.createElement("select");
+    transport.className = "mcp-transport";
+    transport.setAttribute("aria-label", "نوع اتصال سرور MCP");
+    [["stdio", "دستور محلی (stdio)"], ["http", "HTTP"]].forEach(([value, label]) => {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = label;
+      transport.appendChild(opt);
+    });
+    transport.value = isHttp ? "http" : "stdio";
+    const disabledWrap = document.createElement("label");
+    disabledWrap.className = "mcp-disabled-wrap";
+    const disabled = document.createElement("input");
+    disabled.className = "mcp-disabled";
+    disabled.type = "checkbox";
+    disabled.checked = Boolean(cfg.disabled);
+    disabledWrap.append(disabled, document.createTextNode("غیرفعال"));
+    head.append(nameInput, transport, disabledWrap,
+      removeRowButton(row, "حذف سرور MCP"));
+    const target = mcpTextInput("mcp-target", "دستور یا آدرس سرور MCP",
+      isHttp ? "https://example.com/mcp" : "npx",
+      isHttp ? cfg.url : cfg.command);
+    const args = document.createElement("textarea");
+    args.className = "mcp-args";
+    args.dir = "ltr";
+    args.spellcheck = false;
+    args.rows = 2;
+    args.placeholder = "-y\n@modelcontextprotocol/server-filesystem\n.";
+    args.setAttribute("aria-label", "آرگومان‌های سرور MCP، هر کدام در یک خط");
+    args.value = (cfg.args || []).join("\n");
+    const envMap = isHttp ? (cfg.headers || {}) : (cfg.env || {});
+    const env = document.createElement("textarea");
+    env.className = "mcp-env";
+    env.dir = "ltr";
+    env.spellcheck = false;
+    env.rows = 2;
+    env.placeholder = isHttp ? "Authorization=Bearer ${TOKEN}" : "KEY=${VALUE}";
+    env.setAttribute("aria-label",
+      isHttp ? "هدرها، هر کدام KEY=value در یک خط"
+             : "متغیرهای محیطی، هر کدام KEY=value در یک خط");
+    env.value = Object.entries(envMap).map(([k, v]) => `${k}=${v}`).join("\n");
+    const timeouts = div("mcp-timeouts");
+    const callTimeout = mcpTextInput("mcp-timeout", "مهلت هر فراخوانی (ثانیه)",
+      "60", cfg.timeout_s || 60);
+    callTimeout.type = "number";
+    callTimeout.min = "1";
+    callTimeout.max = "600";
+    callTimeout.title = "مهلت هر فراخوانی (ثانیه)";
+    const startupTimeout = mcpTextInput("mcp-startup-timeout",
+      "مهلت اتصال (ثانیه)", "10", cfg.startup_timeout_s || 10);
+    startupTimeout.type = "number";
+    startupTimeout.min = "1";
+    startupTimeout.max = "60";
+    startupTimeout.title = "مهلت اتصال (ثانیه)";
+    timeouts.append(callTimeout, startupTimeout);
+    const syncTransport = () => {
+      const http = transport.value === "http";
+      args.hidden = http;
+      target.placeholder = http ? "https://example.com/mcp" : "npx";
+      env.placeholder = http ? "Authorization=Bearer ${TOKEN}" : "KEY=${VALUE}";
+    };
+    transport.addEventListener("change", syncTransport);
+    syncTransport();
+    row.append(head, target, args, env, timeouts);
+    if (status) {
+      const statusLine = div("mcp-status",
+        status.status === "connected"
+          ? `متصل — ${faNum(status.tool_count || 0)} ابزار: ${(status.tools || []).join("، ")}`
+          : status.status === "disabled"
+            ? "غیرفعال است."
+            : `خطا: ${status.error || status.status}`);
+      if (status.status === "connected") statusLine.dir = "ltr";
+      row.appendChild(statusLine);
+    }
+    els.mcpList.appendChild(row);
+  }
+
+  function collectMcpServers() {
+    const servers = {};
+    if (!els.mcpList) return servers;
+    els.mcpList.querySelectorAll(".mcp-row").forEach((row) => {
+      const name = row.querySelector(".mcp-name").value.trim();
+      if (!name) return;
+      const http = row.querySelector(".mcp-transport").value === "http";
+      const map = {};
+      row.querySelector(".mcp-env").value.split("\n").forEach((line) => {
+        const eq = line.indexOf("=");
+        if (eq > 0) map[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+      });
+      const cfg = {
+        timeout_s: Number(row.querySelector(".mcp-timeout").value) || 60,
+        startup_timeout_s:
+          Number(row.querySelector(".mcp-startup-timeout").value) || 10,
+        disabled: row.querySelector(".mcp-disabled").checked,
+      };
+      if (http) {
+        cfg.url = row.querySelector(".mcp-target").value.trim();
+        cfg.headers = map;
+      } else {
+        cfg.command = row.querySelector(".mcp-target").value.trim();
+        cfg.args = row.querySelector(".mcp-args").value
+          .split("\n").map((a) => a.trim()).filter(Boolean);
+        cfg.env = map;
+      }
+      servers[name] = cfg;
+    });
+    return servers;
+  }
+
   function renderProjectSettings(data) {
     const settings = (data && data.settings) || {};
     const rules = (settings.permissions && settings.permissions.rules) || [];
@@ -879,6 +1010,13 @@
     (hooks.pre_tool || []).forEach((hook) => addHookRow(els.preHookList, hook));
     if (els.postHookList) els.postHookList.textContent = "";
     (hooks.post_tool || []).forEach((hook) => addHookRow(els.postHookList, hook));
+    if (els.mcpList) {
+      els.mcpList.textContent = "";
+      const statuses = {};
+      ((data && data.mcp) || []).forEach((s) => { statuses[s.name] = s; });
+      Object.entries(settings.mcpServers || {})
+        .forEach(([name, cfg]) => addMcpRow(name, cfg, statuses[name]));
+    }
     if (els.projectSettingsStatus) {
       els.projectSettingsStatus.textContent = data && data.exists
         ? "فایل موجود است و مقادیر زیر از همان خوانده شده‌اند."
@@ -928,6 +1066,7 @@
           pre_tool: collectHooks(els.preHookList),
           post_tool: collectHooks(els.postHookList),
         },
+        mcpServers: collectMcpServers(),
       },
     };
     state.projectSettingsSaving = true;
@@ -943,15 +1082,15 @@
         body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || "ذخیرهٔ قوانین و قلاب‌ها ناموفق بود.");
+      if (!res.ok) throw new Error(data.message || "ذخیرهٔ تنظیمات پروژه ناموفق بود.");
       renderProjectSettings(data);
-      toast("قوانین و قلاب‌های پروژه ذخیره شد.", "good");
+      toast("تنظیمات پروژه ذخیره شد.", "good");
     } catch (err) {
-      showProjectSettingsError(err.message || "ذخیرهٔ قوانین و قلاب‌ها ناموفق بود.");
+      showProjectSettingsError(err.message || "ذخیرهٔ تنظیمات پروژه ناموفق بود.");
     } finally {
       state.projectSettingsSaving = false;
       if (els.saveProjectSettingsBtn) {
-        els.saveProjectSettingsBtn.textContent = "ذخیرهٔ قوانین و قلاب‌ها";
+        els.saveProjectSettingsBtn.textContent = "ذخیرهٔ تنظیمات پروژه";
       }
       updateSettingsButtons();
     }
@@ -2545,6 +2684,7 @@
     if (els.addRuleBtn) els.addRuleBtn.addEventListener("click", () => addRuleRow({ effect: "ask", pattern: "Bash()" }));
     if (els.addPreHookBtn) els.addPreHookBtn.addEventListener("click", () => addHookRow(els.preHookList, {}));
     if (els.addPostHookBtn) els.addPostHookBtn.addEventListener("click", () => addHookRow(els.postHookList, {}));
+    if (els.addMcpBtn) els.addMcpBtn.addEventListener("click", () => addMcpRow("", {}, null));
     if (els.saveProjectSettingsBtn) els.saveProjectSettingsBtn.addEventListener("click", saveProjectSettings);
     if (els.refreshCheckpointsBtn) els.refreshCheckpointsBtn.addEventListener("click", () => refreshCheckpoints(true));
     if (els.settingsClearKey) {

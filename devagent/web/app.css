@@ -3298,14 +3298,35 @@ kbd {
 }
 .project-settings h3 { margin: 0; font-size: 0.95rem; }
 .project-settings h4 { margin: 8px 0 0; font-size: 0.82rem; color: var(--ink-soft); }
-.rule-list, .hook-list { display: flex; flex-direction: column; gap: 6px; }
+.rule-list, .hook-list, .mcp-list { display: flex; flex-direction: column; gap: 6px; }
 .rule-row, .hook-row {
   display: flex;
   gap: 6px;
   align-items: center;
   flex-wrap: wrap;
 }
-.rule-row select, .rule-row input, .hook-row input {
+.mcp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px;
+}
+.mcp-row-head, .mcp-timeouts {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.mcp-name { flex: 0 1 160px; font-family: var(--font-mono); }
+.mcp-target { flex: 1 1 220px; font-family: var(--font-mono); }
+.mcp-args, .mcp-env { font-family: var(--font-mono); resize: vertical; }
+.mcp-timeout, .mcp-startup-timeout { width: 84px; font-family: var(--font-mono); }
+.mcp-disabled-wrap { display: flex; gap: 4px; align-items: center; font-size: 0.76rem; }
+.mcp-status { font-size: 0.74rem; color: var(--ink-soft); overflow-wrap: anywhere; }
+.rule-row select, .rule-row input, .hook-row input,
+.mcp-row select, .mcp-row input, .mcp-row textarea {
   padding: 8px 10px;
   border-radius: 10px;
   border: 1px solid var(--line-strong);
@@ -3314,7 +3335,8 @@ kbd {
   font-size: 0.76rem;
   outline: none;
 }
-.rule-row select:focus, .rule-row input:focus, .hook-row input:focus {
+.rule-row select:focus, .rule-row input:focus, .hook-row input:focus,
+.mcp-row select:focus, .mcp-row input:focus, .mcp-row textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
