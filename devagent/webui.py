@@ -281,6 +281,9 @@ class AgentSession:
             "api_key_hint": llm.mask_api_key(llm.API_KEY),
             "providers": providers,
             "active_provider_id": saved.get("active_provider_id"),
+            "max_parallel_subagents": saved.get(
+                "max_parallel_subagents",
+                webstore.DEFAULT_MAX_PARALLEL_SUBAGENTS),
         }
 
     def _apply_active_provider_locked(self, saved):
@@ -349,6 +352,13 @@ class AgentSession:
         with self.lock:
             self._provider_guard_locked()
             saved = webstore.set_active_provider(self.state_dir, provider_id)
+            return self._apply_active_provider_locked(saved)
+
+    def update_max_parallel_subagents(self, value):
+        with self.lock:
+            self._provider_guard_locked()
+            saved = webstore.set_max_parallel_subagents(
+                self.state_dir, value)
             return self._apply_active_provider_locked(saved)
 
     def _new_chat_locked(self, title=None):
@@ -1015,6 +1025,13 @@ class AgentSession:
                     label=label)
             if "mcp_manager" in params:
                 kwargs["mcp_manager"] = self.mcp_manager
+            if "max_parallel_subagents" in params:
+                # Fresh shared settings for every turn.
+                saved = webstore.load_settings(self.state_dir) \
+                    if self.state_dir else {}
+                kwargs["max_parallel_subagents"] = saved.get(
+                    "max_parallel_subagents",
+                    webstore.DEFAULT_MAX_PARALLEL_SUBAGENTS)
             answer = run_agent(self.messages, self.ask_user, **kwargs)
         except AgentStopped:
             answer = "[stopped: قطع شد]"
@@ -1090,6 +1107,8 @@ class AgentSession:
                     "status": "error" if decision == "error" else "running",
                     "output": None,
                     "permission_id": None,
+                    "subagent_type": data.get("subagent_type"),
+                    "parent_call_id": data.get("parent_call_id"),
                 }
                 self.timeline.append(item)
                 self._tool_items[call_id] = item["id"]
@@ -1127,6 +1146,24 @@ class AgentSession:
                 })
                 self._emit_locked({"type": "allowlist",
                                    "allowlist": sorted(ALLOWLIST)})
+            elif kind == "subagent":
+                item = self._find_item_locked(
+                    self._tool_items.get(data.get("call_id")))
+                if item is None:
+                    return
+                item["subagent_type"] = data.get("subagent_type")
+                item["subagent_task"] = data.get("task")
+                item["subagent_status"] = data.get("status")
+                item["subagent_detail"] = data.get("detail") or ""
+                self._touch_active_locked()
+                self._persist_locked()
+                self._emit_locked({
+                    "type": "item_update", "id": item["id"],
+                    "patch": {"subagent_type": item["subagent_type"],
+                              "subagent_task": item["subagent_task"],
+                              "subagent_status": item["subagent_status"],
+                              "subagent_detail": item["subagent_detail"]},
+                })
             elif kind == "checkpoint":
                 self._emit_locked({"type": "checkpoints",
                                    "checkpoints": self._checkpoints_locked()})
@@ -1157,8 +1194,11 @@ class AgentSession:
         with self.lock:
             if self.closed:
                 return "no"
-            item_id = self._current_tool_item
             meta = meta or {}
+            # Parallel subagents: attach to the exact tool card that
+            # asked, not whichever card was created most recently.
+            item_id = self._tool_items.get(meta.get("call_id")) \
+                or self._current_tool_item
             permission = {"id": perm_id, "tool": tool, "args": args,
                           "why": why, "item_id": item_id,
                           "sensitive": bool(meta.get("sensitive")),
@@ -1511,6 +1551,18 @@ class WebHandler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             self._send_json(200, session.settings_info())
             return
+        if path == "/api/settings/general":
+            try:
+                result = session.update_max_parallel_subagents(
+                    data.get("max_parallel_subagents"))
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ValueError as e:
+                self._send_error_json(400, "bad_settings", str(e))
+            else:
+                self._send_json(200, {"ok": True, **result})
+            return
+
         if path == "/api/project-settings":
             self._send_json(200, session.project_settings_info())
             return

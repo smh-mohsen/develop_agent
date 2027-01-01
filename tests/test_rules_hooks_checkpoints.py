@@ -635,7 +635,7 @@ def test_cli_repl_checkpoints_and_rollback_commands(
 
     def fake_run_agent(messages, ask_user, on_event=None, on_text=None,
                        usage_out=None, checkpoint_manager=None,
-                       mcp_manager=None):
+                       mcp_manager=None, max_parallel_subagents=4):
         assert checkpoint_manager is not None
         if checkpoint_manager.snapshot_before(str(target)):
             on_event("checkpoint",

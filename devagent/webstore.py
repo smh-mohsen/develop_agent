@@ -25,6 +25,10 @@ CHATS_FILE = "chats.json"
 SESSIONS_FILE = "cli-sessions.json"
 PRICE_KEYS = ("price_input_per_1m", "price_output_per_1m")
 PROVIDER_FIELDS = ("name", "base_url", "model", "api_key")
+MAX_PARALLEL_SUBAGENTS_KEY = "max_parallel_subagents"
+DEFAULT_MAX_PARALLEL_SUBAGENTS = 4
+MIN_MAX_PARALLEL_SUBAGENTS = 1
+MAX_MAX_PARALLEL_SUBAGENTS = 10
 
 
 def default_state_dir():
@@ -205,10 +209,27 @@ def validate_provider(provider, providers=()):
         raise ValueError("کلید API خیلی طولانی است.")
 
 
+def validate_max_parallel_subagents(value):
+    """Return a valid parallel-subagent limit or raise ValueError."""
+    if isinstance(value, bool) or not isinstance(value, int) \
+            or not MIN_MAX_PARALLEL_SUBAGENTS <= value \
+            <= MAX_MAX_PARALLEL_SUBAGENTS:
+        raise ValueError(
+            "حداکثر زیرایجنت موازی باید عددی صحیح بین "
+            f"{MIN_MAX_PARALLEL_SUBAGENTS} و "
+            f"{MAX_MAX_PARALLEL_SUBAGENTS} باشد.")
+    return value
+
+
+def _normalise_max_parallel_subagents(value):
+    try:
+        return validate_max_parallel_subagents(value)
+    except ValueError:
+        return DEFAULT_MAX_PARALLEL_SUBAGENTS
+
+
 def load_settings(state_dir):
-    data = _read_json(settings_path(state_dir))
-    if not data:
-        return {}
+    data = _read_json(settings_path(state_dir)) or {}
     providers, active_id = _normalise_providers(data)
     out = {}
     if providers:
@@ -227,11 +248,21 @@ def load_settings(state_dir):
         if isinstance(value, (int, float)) and not isinstance(value, bool) \
                 and value >= 0:
             out[key] = float(value)
+    out[MAX_PARALLEL_SUBAGENTS_KEY] = _normalise_max_parallel_subagents(
+        data.get(MAX_PARALLEL_SUBAGENTS_KEY))
     return out
 
 
 def save_settings(state_dir, settings, _apply_legacy=True):
     settings = dict(settings or {})
+    if MAX_PARALLEL_SUBAGENTS_KEY in settings:
+        max_parallel_subagents = validate_max_parallel_subagents(
+            settings[MAX_PARALLEL_SUBAGENTS_KEY])
+    else:
+        # General settings survive provider/legacy saves that do not
+        # mention them.
+        max_parallel_subagents = load_settings(state_dir)[
+            MAX_PARALLEL_SUBAGENTS_KEY]
     if isinstance(settings.get("providers"), list):
         providers, active_id = _normalise_providers(settings)
         # A caller may pass the full settings dict with a legacy key
@@ -280,6 +311,7 @@ def save_settings(state_dir, settings, _apply_legacy=True):
         if isinstance(value, (int, float)) and not isinstance(value, bool) \
                 and value >= 0:
             clean[key] = float(value)
+    clean[MAX_PARALLEL_SUBAGENTS_KEY] = max_parallel_subagents
     _write_json(settings_path(state_dir), clean)
     return load_settings(state_dir)
 
@@ -353,6 +385,14 @@ def set_active_provider(state_dir, provider_id):
         raise ValueError("ارائه‌دهنده پیدا نشد.")
     merged = {**settings, "active_provider_id": provider_id}
     return save_settings(state_dir, merged, _apply_legacy=False)
+
+
+def set_max_parallel_subagents(state_dir, value):
+    """Validate and save the parallel-subagent limit; return settings."""
+    value = validate_max_parallel_subagents(value)
+    settings = load_settings(state_dir)
+    settings[MAX_PARALLEL_SUBAGENTS_KEY] = value
+    return save_settings(state_dir, settings, _apply_legacy=False)
 
 
 def find_provider(settings, selector):

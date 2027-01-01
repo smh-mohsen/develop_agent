@@ -3629,7 +3629,7 @@ kbd {
   overflow-wrap: anywhere;
 }
 .provider-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.provider-editor {
+.provider-editor, .general-settings {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -3638,7 +3638,7 @@ kbd {
   padding: 14px;
 }
 .provider-editor[hidden] { display: none; }
-.provider-editor h4 { margin: 0; }
+.provider-editor h4, .general-settings h4 { margin: 0; }
 .provider-editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-width: 640px) {
   .settings-layout { flex-direction: column; }

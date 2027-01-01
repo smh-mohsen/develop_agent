@@ -105,6 +105,10 @@
     providerError: $("providerError"),
     cancelProviderEditBtn: $("cancelProviderEditBtn"),
     saveProviderBtn: $("saveProviderBtn"),
+    generalSettingsForm: $("generalSettingsForm"),
+    maxParallelSubagents: $("maxParallelSubagents"),
+    generalSettingsError: $("generalSettingsError"),
+    saveGeneralSettingsBtn: $("saveGeneralSettingsBtn"),
     checkpointList: $("checkpointList"),
     backgroundList: $("backgroundList"),
     refreshBackgroundBtn: $("refreshBackgroundBtn"),
@@ -157,7 +161,7 @@
     project: { name: "devagent", cwd: "", branch: "", memory_loaded: false, prefetch: true, prefetch_files: 40 },
     mode: "build",
     model: { name: "", base_url: "" },
-    settings: { base_url: "", model: "", has_api_key: false, api_key_hint: "", providers: [], active_provider_id: null },
+    settings: { base_url: "", model: "", has_api_key: false, api_key_hint: "", providers: [], active_provider_id: null, max_parallel_subagents: 4 },
     editingProviderId: null,
     chats: [],
     activeChatId: null,
@@ -795,6 +799,7 @@
     }
     state.settingsSaving = true;
     showProviderError("");
+    showGeneralSettingsError("");
     updateSettingsButtons();
     renderProviders();
     try {
@@ -810,6 +815,7 @@
       return true;
     } catch (err) {
       showProviderError(err.message || "ذخیرهٔ ارائه‌دهنده ناموفق بود.");
+      showGeneralSettingsError(err.message || "ذخیرهٔ تنظیمات ناموفق بود.");
       toast(err.message || "ذخیرهٔ ارائه‌دهنده ناموفق بود.", "error");
       return false;
     } finally {
@@ -867,6 +873,35 @@
       "ارائه‌دهنده حذف شد.");
   }
 
+  function showGeneralSettingsError(message) {
+    if (!els.generalSettingsError) return;
+    els.generalSettingsError.hidden = !message;
+    els.generalSettingsError.textContent = message || "";
+  }
+
+  function renderGeneralSettings() {
+    if (els.maxParallelSubagents) {
+      const value = Number(state.settings.max_parallel_subagents);
+      els.maxParallelSubagents.value = Number.isInteger(value) ? value : 4;
+    }
+    showGeneralSettingsError("");
+  }
+
+  async function saveGeneralSettings(ev) {
+    if (ev) ev.preventDefault();
+    const raw = els.maxParallelSubagents ? els.maxParallelSubagents.value : "";
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < 1 || value > 10) {
+      showGeneralSettingsError("حداکثر زیرایجنت موازی باید عددی صحیح بین ۱ تا ۱۰ باشد.");
+      if (els.maxParallelSubagents) els.maxParallelSubagents.focus();
+      return;
+    }
+    if (await providerRequest("/api/settings/general",
+        { max_parallel_subagents: value }, "تنظیمات عمومی ذخیره شد.")) {
+      renderGeneralSettings();
+    }
+  }
+
   function showSettingsSection(name) {
     document.querySelectorAll("[data-settings-menu]").forEach((btn) => {
       const active = btn.dataset.settingsMenu === name;
@@ -886,6 +921,17 @@
       els.saveProviderBtn.textContent = state.settingsSaving
         ? "در حال ذخیره…" : "ذخیرهٔ ارائه‌دهنده";
     }
+    if (els.saveGeneralSettingsBtn) {
+      const blocked = state.settingsSaving || !state.connected
+        || state.busy || state.compacting;
+      els.saveGeneralSettingsBtn.disabled = blocked;
+      els.saveGeneralSettingsBtn.textContent = state.settingsSaving
+        ? "در حال ذخیره…" : "ذخیرهٔ تنظیمات عمومی";
+    }
+    if (els.maxParallelSubagents) {
+      els.maxParallelSubagents.disabled = state.settingsSaving
+        || !state.connected || state.busy || state.compacting;
+    }
     if (els.settingsGearBtn) {
       els.settingsGearBtn.disabled = !state.connected || !state.booted;
     }
@@ -904,6 +950,7 @@
     if (ev.context) updateContext(ev.context);
     updateSidebar();
     renderProviders();
+    renderGeneralSettings();
     updateSettingsButtons();
     updateComposer();
   }
@@ -913,6 +960,7 @@
     showSettingsSection(section || "connection");
     closeProviderEditor();
     renderProviders();
+    renderGeneralSettings();
     updateSettingsButtons();
     loadProjectSettings();
     if (typeof els.settingsDialog.showModal === "function") {
@@ -2663,6 +2711,7 @@
     glob_files: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>',
     grep_search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
     web_fetch: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>',
+    task: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4m0 0-5.5 5m5.5-5 5.5 5"/></svg>',
     web_search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m20 20-5.5-5.5M7 10h6M10 7a9 9 0 0 1 0 6M10 7a9 9 0 0 0 0 6"/></svg>',
   };
 
@@ -2678,6 +2727,7 @@
     background_stop: "توقف فرایند پس‌زمینه",
     web_fetch: "خواندن صفحهٔ وب",
     web_search: "جست‌وجو در وب",
+    task: "زیرایجنت",
   };
 
   const STATUS_LABELS = {
@@ -2705,6 +2755,8 @@
         return String(a.url ?? "");
       case "web_search":
         return String(a.query ?? "");
+      case "task":
+        return String(a.task ?? "").slice(0, 120);
       case "glob_files":
         return String(a.pattern ?? "");
       case "grep_search":
@@ -2751,6 +2803,15 @@
     const title = div("tool-title");
     title.append(span("tool-name", item.name || "tool"), span("tool-summary", toolSummary(item)));
     const subBits = [TOOL_ACTIONS[item.name] || "ابزار"];
+    if (item.name === "task") {
+      const type = item.subagent_type || (item.args && item.args.subagent_type);
+      if (type) subBits.push(type === "explore" ? "کاوش (فقط‌خواندنی)" : "عمومی");
+      if (item.subagent_status === "running" && item.subagent_detail) {
+        subBits.push(item.subagent_detail);
+      }
+    } else if (item.parent_call_id) {
+      subBits.push("زیرایجنت");
+    }
     const mode = toolModeLabel(item);
     if (mode) subBits.push(mode);
     const sub = div("tool-sub", subBits.join(" · "));
@@ -2773,7 +2834,9 @@
       const outputText = displayOutput(item.output);
       const lines = outputText.split("\n").length;
       const summary = document.createElement("summary");
-      summary.textContent = `مشاهدهٔ نتیجه (${faNum(lines)} خط)`;
+      summary.textContent = item.name === "task"
+        ? `مشاهدهٔ گزارش زیرایجنت (${faNum(lines)} خط)`
+        : `مشاهدهٔ نتیجه (${faNum(lines)} خط)`;
       const pre = document.createElement("pre");
       pre.className = "tool-output";
       pre.textContent = outputText;
@@ -3286,6 +3349,9 @@
     }
     if (els.providerEditor) {
       els.providerEditor.addEventListener("submit", saveProvider);
+    }
+    if (els.generalSettingsForm) {
+      els.generalSettingsForm.addEventListener("submit", saveGeneralSettings);
     }
     if (els.settingsDialog) {
       els.settingsDialog.addEventListener("click", (e) => {

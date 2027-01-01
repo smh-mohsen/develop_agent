@@ -11,6 +11,9 @@
 import inspect
 import json
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 from . import mcp as mcp_module
@@ -18,6 +21,7 @@ from . import project_settings
 from .context.budget import (calibrate, count_context, count_messages,
                              record_exact_usage)
 from .context.compact import maybe_compact
+from .context.system import build_system_prompt
 from .llm import client, MODEL
 from .tools import shell as shell_tool
 from .tools.edit import edit_file
@@ -31,13 +35,27 @@ from .tools.web import web_fetch, web_search, WebError
 from .tools.specs import TOOL_SPECS
 
 MAX_STEPS = 40
+# Subagents (task tool): fresh-context delegates, one level deep only.
+DEFAULT_MAX_CONCURRENT_SUBAGENTS = 4
+MAX_CONCURRENT_SUBAGENTS = DEFAULT_MAX_CONCURRENT_SUBAGENTS  # legacy alias
+MAX_SUBAGENT_STEPS = 20
+SUBAGENT_TIMEOUT_S = 600
+MAX_SUBAGENT_TIMEOUT_S = 1800
+MAX_SUBAGENT_REPORT_CHARS = 30_000
+# Permission prompts are serialized across parallel subagents (and the
+# main agent): one question on screen at a time, in web and CLI alike.
+_ASK_LOCK = threading.Lock()
+_USAGE_LOCK = threading.Lock()
 ALLOWLIST = set()  # grows as the user says "always allow"
 # web_fetch/web_search are read-only (they change nothing locally), so
 # plan/review keep them -- but they still ask permission by default,
 # because a URL/query leaves the machine (see permissions.py).
 READ_ONLY_TOOLS = {"read_file", "glob_files", "grep_search",
                    "background_list", "background_output",
-                   "web_fetch", "web_search"}
+                   "web_fetch", "web_search",
+                   # task stays in plan/review, but dispatch only lets
+                   # explore (read-only) subagents run there.
+                   "task"}
 OVERFLOW_MARKERS = ("context_length", "context length", "maximum context",
                     "too many tokens", "prompt is too long",
                     "context window")
@@ -62,15 +80,19 @@ def clear_allowlist():
     ALLOWLIST.clear()
 
 
-def _specs_for_mode(mode, mcp_manager=None):
+def _specs_for_mode(mode, mcp_manager=None, depth=0):
     if mode in ("plan", "review"):
         # MCP tools are excluded too: their effects are unknown, so they
         # count as mutating.
-        return [s for s in TOOL_SPECS
-                if s["function"]["name"] in READ_ONLY_TOOLS]
-    specs = list(TOOL_SPECS)
-    if mcp_manager is not None:
-        specs.extend(mcp_manager.specs())
+        specs = [s for s in TOOL_SPECS
+                 if s["function"]["name"] in READ_ONLY_TOOLS]
+    else:
+        specs = list(TOOL_SPECS)
+        if mcp_manager is not None:
+            specs.extend(mcp_manager.specs())
+    if depth > 0:
+        # No nesting: a subagent never sees the task tool.
+        specs = [s for s in specs if s["function"]["name"] != "task"]
     return specs
 
 
@@ -180,7 +202,9 @@ class _StreamingRejected(Exception):
 
 def run_agent(messages, ask_user, on_event=None, mode="build",
               stop_event=None, on_text=None, stream=False, usage_out=None,
-              checkpoint_manager=None, mcp_manager=None):
+              checkpoint_manager=None, mcp_manager=None,
+              max_parallel_subagents=DEFAULT_MAX_CONCURRENT_SUBAGENTS,
+              _depth=0, _max_steps=None, _deadline=None):
     """Run the tool loop until the model answers.
 
     `on_event(kind, data)` is an optional observer used by the Web UI.
@@ -195,8 +219,14 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
     .devagent/settings.json for every tool call. `mcp_manager`, if given,
     is synced with the settings file at turn start (connecting any newly
     configured MCP servers) and its tools join the model's list in build
-    mode only.
+    mode only. `max_parallel_subagents` bounds concurrent task calls in
+    this turn (callers read it from shared settings for every turn).
     """
+    if isinstance(max_parallel_subagents, bool) \
+            or not isinstance(max_parallel_subagents, int) \
+            or not 1 <= max_parallel_subagents <= 10:
+        raise ValueError(
+            "max_parallel_subagents must be an integer from 1 to 10")
     def emit(kind, **data):
         if on_event is not None:
             on_event(kind, data)
@@ -204,7 +234,11 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
     def stopped():
         return stop_event is not None and stop_event.is_set()
 
-    shell_tool.STOP_EVENT = stop_event
+    def timed_out():
+        return _deadline is not None and time.monotonic() >= _deadline
+
+    if _depth == 0:
+        shell_tool.STOP_EVENT = stop_event
     if mcp_manager is not None:
         # Pick up settings edits (new/removed servers) without a restart;
         # a failed server contributes no tools and never blocks the turn.
@@ -212,12 +246,14 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
             mcp_manager.ensure_current()
         except Exception:
             pass
-    specs = _specs_for_mode(mode, mcp_manager)
+    specs = _specs_for_mode(mode, mcp_manager, depth=_depth)
     overflow_retried = False
     try:
-        for step in range(MAX_STEPS):
+        for step in range(_max_steps or MAX_STEPS):
             if stopped():
                 raise AgentStopped("stopped by user")
+            if timed_out():
+                raise AgentStopped("subagent timed out")
             before_compact = count_messages(messages)
             compacted = maybe_compact(messages)
             if compacted is not messages:
@@ -283,8 +319,9 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
                           messages=messages, specs=specs)
                 record_exact_usage(messages, last_prompt, last_completion)
                 if usage_out is not None:
-                    for k, v in usage.items():
-                        usage_out[k] = usage_out.get(k, 0) + v
+                    with _USAGE_LOCK:
+                        for k, v in usage.items():
+                            usage_out[k] = usage_out.get(k, 0) + v
                 emit("usage", **usage)
             else:
                 # No usage from the provider: exact size is unknown.
@@ -314,33 +351,69 @@ def run_agent(messages, ask_user, on_event=None, mode="build",
                             f"(finish_reason={finish})]")
                 return content
             calls = list(resp["tool_calls"])
+            results = [None] * len(calls)
+
+            def run_one(i, call):
+                if stopped():
+                    raise AgentStopped("stopped by user")
+                if timed_out():
+                    raise AgentStopped("subagent timed out")
+                return dispatch(
+                    call, ask_user, on_event, mode=mode,
+                    checkpoint_manager=checkpoint_manager,
+                    mcp_manager=mcp_manager, depth=_depth,
+                    stop_event=stop_event, usage_out=usage_out)
+
+            # Several task calls in one turn run concurrently (bounded);
+            # other calls run on this thread meanwhile. Results land in
+            # call order regardless of completion order.
+            task_idx = [i for i, c in enumerate(calls)
+                        if c.function.name == "task" and _depth == 0]
+            pool = None
+            futures = {}
+            try:
+                if len(task_idx) > 1:
+                    pool = ThreadPoolExecutor(
+                        max_workers=min(max_parallel_subagents,
+                                        len(task_idx)),
+                        thread_name_prefix="devagent-subagent")
+                    futures = {i: pool.submit(run_one, i, calls[i])
+                               for i in task_idx}
+                for i, call in enumerate(calls):
+                    if i not in futures:
+                        results[i] = run_one(i, call)
+                for i, fut in futures.items():
+                    results[i] = fut.result()
+            except BaseException:
+                if pool is not None:
+                    pool.shutdown(wait=True, cancel_futures=True)
+                # Repair history: every call without a result gets an
+                # error result, so the next turn does not die with 400.
+                for i, call in enumerate(calls):
+                    messages.append({
+                        "role": "tool", "tool_call_id": call.id,
+                        "content": results[i] if results[i] is not None else
+                        "<tool_error>قطع شد: interrupted by "
+                        "the user</tool_error>"})
+                raise
+            finally:
+                if pool is not None:
+                    pool.shutdown(wait=True)
             for i, call in enumerate(calls):  # honor EVERY call w/ a result
-                try:
-                    if stopped():
-                        raise AgentStopped("stopped by user")
-                    result = dispatch(call, ask_user, on_event, mode=mode,
-                                      checkpoint_manager=checkpoint_manager,
-                                      mcp_manager=mcp_manager)
-                except BaseException:
-                    # Repair history: every remaining call gets an error
-                    # result, so the next turn does not die with a 400.
-                    for rest in calls[i:]:
-                        messages.append({
-                            "role": "tool", "tool_call_id": rest.id,
-                            "content": "<tool_error>قطع شد: interrupted by "
-                                       "the user</tool_error>"})
-                    raise
                 messages.append({"role": "tool", "tool_call_id": call.id,
-                                 "content": result})
+                                 "content": results[i]})
         return "[stopped: hit the step limit]"
     finally:
-        if checkpoint_manager is not None:
+        if _depth == 0 and shell_tool.STOP_EVENT is stop_event:
+            shell_tool.STOP_EVENT = None
+        if checkpoint_manager is not None and _depth == 0:
             # Snapshot after-content so this turn's change view
             # never includes later turns' edits.
             checkpoint_manager.finalize()
 
 def dispatch(call, ask_user, on_event=None, mode="build",
-             checkpoint_manager=None, settings=None, mcp_manager=None):
+             checkpoint_manager=None, settings=None, mcp_manager=None,
+             depth=0, stop_event=None, usage_out=None):
     """Gate and run one tool call.
 
     Project rules/hooks come from .devagent/settings.json, reloaded for
@@ -370,12 +443,23 @@ def dispatch(call, ask_user, on_event=None, mode="build",
     if not isinstance(args, dict):
         return rejected("<tool_error>bad arguments: expected a JSON object</tool_error>",
                         "bad arguments")
+    if name == "task" and depth > 0:
+        return rejected(
+            "<tool_error>subagents cannot delegate further</tool_error>",
+            "no nested subagents", decision=Decision.DENY, args=args)
+    if mode in ("plan", "review") and name == "task" \
+            and args.get("subagent_type") != "explore":
+        return rejected(
+            f"<tool_error>only explore subagents run in {mode} mode"
+            "</tool_error>",
+            f"{mode} mode is read-only", decision=Decision.DENY, args=args)
     if mode in ("plan", "review") and name not in READ_ONLY_TOOLS:
         # MCP tools land here too: unknown effects count as mutating.
         return rejected(
             f"<tool_error>{name} is not available in {mode} mode</tool_error>",
             f"{mode} mode is read-only", decision=Decision.DENY, args=args)
-    if name not in TOOLS and not mcp_module.is_mcp_tool(name):
+    if name not in TOOLS and name != "task" \
+            and not mcp_module.is_mcp_tool(name):
         return rejected(f"<tool_error>unknown tool: {name}</tool_error>",
                         "unknown tool", args=args)
     project_dir = os.getcwd()
@@ -389,6 +473,7 @@ def dispatch(call, ask_user, on_event=None, mode="build",
     decision, why = classify(name, args, ALLOWLIST, rules=rules,
                              settings_error=settings_error)
     meta = permission_meta(name, args, rules=rules)
+    meta["call_id"] = call.id
     emit("tool_call", call_id=call.id, name=name, args=args,
          reason=why, decision=decision, meta=meta)
     if decision == Decision.DENY:
@@ -407,10 +492,12 @@ def dispatch(call, ask_user, on_event=None, mode="build",
             f"<tool_error>bad arguments for {name}: missing {missing}</tool_error>",
             "bad arguments", args=args)
     if decision == Decision.ASK:
-        if len(inspect.signature(ask_user).parameters) >= 4:
-            choice = ask_user(name, args, why, meta)
-        else:
-            choice = ask_user(name, args, why)
+        # One prompt at a time, even with parallel subagents asking.
+        with _ASK_LOCK:
+            if len(inspect.signature(ask_user).parameters) >= 4:
+                choice = ask_user(name, args, why, meta)
+            else:
+                choice = ask_user(name, args, why)
         if choice == "always":
             key = always_key(name, args)
             if key is None:
@@ -438,7 +525,13 @@ def dispatch(call, ask_user, on_event=None, mode="build",
         if checkpoint_manager.snapshot_before(args.get("path", "")):
             emit("checkpoint", checkpoint=checkpoint_manager.summary())
     try:
-        if mcp_module.is_mcp_tool(name):
+        if name == "task":
+            content = _run_subagent(
+                call, args, ask_user, on_event, mode=mode,
+                checkpoint_manager=checkpoint_manager,
+                mcp_manager=mcp_manager, stop_event=stop_event,
+                usage_out=usage_out)
+        elif mcp_module.is_mcp_tool(name):
             # MCP mutations are not checkpoint-snapshotted (like shell).
             if mcp_manager is None:
                 raise mcp_module.McpError(
@@ -447,6 +540,8 @@ def dispatch(call, ask_user, on_event=None, mode="build",
             content = mcp_manager.call(name, args)
         else:
             content = TOOLS[name](**args)  # finally: run it
+    except AgentStopped:
+        raise  # user stop inside a subagent stops the whole turn
     except WebError as e:
         content = f"<tool_error>{e}</tool_error>"
     except mcp_module.McpError as e:
@@ -464,3 +559,114 @@ def dispatch(call, ask_user, on_event=None, mode="build",
             content = f"{content}\n{hook_output}"
     emit("tool_result", call_id=call.id, content=content)
     return content
+
+
+def _run_subagent(call, args, ask_user, on_event, mode="build",
+                  checkpoint_manager=None, mcp_manager=None,
+                  stop_event=None, usage_out=None):
+    """Run one delegated task with fresh context; return its report.
+
+    Same project, tools, permissions, hooks, rules and checkpoint
+    manager as the parent (writes land in the same changed-files
+    record). explore runs in plan mode (read-only tools only, no MCP);
+    general runs in build mode. The subagent never sees the task tool.
+    Its exact provider usage is merged into the parent's usage_out.
+    Failures come back as a tool error, never as a crashed turn --
+    except a user stop, which propagates.
+    """
+    def emit(kind, **data):
+        if on_event is not None:
+            on_event(kind, data)
+
+    task = str(args.get("task") or "").strip()
+    sub_type = args.get("subagent_type")
+    if not task:
+        return "<tool_error>bad arguments for task: empty task</tool_error>"
+    if sub_type not in ("explore", "general"):
+        return ("<tool_error>bad arguments for task: subagent_type must "
+                "be explore or general</tool_error>")
+    try:
+        timeout = int(args.get("timeout_s") or SUBAGENT_TIMEOUT_S)
+    except (TypeError, ValueError):
+        timeout = SUBAGENT_TIMEOUT_S
+    timeout = max(1, min(timeout, MAX_SUBAGENT_TIMEOUT_S))
+
+    emit("subagent", call_id=call.id, subagent_type=sub_type, task=task,
+         status="running")
+    instruction = (
+        "\n\n# Subagent assignment\n"
+        "You are a subagent working on one delegated task. You cannot "
+        "see the parent conversation and you cannot delegate further. "
+        + ("You are read-only: investigate and report; do not try to "
+           "change anything. " if sub_type == "explore" else
+           "You may edit files and run commands; every action still "
+           "passes the user's permission gate. ")
+        + "Finish with a self-contained final report: what you found or "
+          "changed (files, evidence), how you verified it, and anything "
+          "left uncertain. The report is the only thing the parent sees.")
+    messages = [
+        {"role": "system", "content": build_system_prompt() + instruction},
+        {"role": "user", "content": task},
+    ]
+    sub_usage = {}
+
+    def sub_event(kind, data):
+        data = dict(data or {})
+        if kind in ("tool_call", "tool_result"):
+            # Namespace inner call ids: model-generated ids can collide
+            # across parallel subagents.
+            data["call_id"] = f"{call.id}:{data.get('call_id')}"
+            data["parent_call_id"] = call.id
+            data["subagent_type"] = sub_type
+            emit(kind, **data)
+            if kind == "tool_call":
+                emit("subagent", call_id=call.id, subagent_type=sub_type,
+                     task=task, status="running",
+                     detail=data.get("name") or "")
+        elif kind in ("checkpoint", "hook"):
+            emit(kind, **data)
+        # text_delta / step / usage stay inside: the parent chat shows
+        # the subagent card, not its token stream.
+
+    try:
+        report = run_agent(
+            messages, ask_user, on_event=sub_event,
+            mode="plan" if sub_type == "explore" else "build",
+            stop_event=stop_event, usage_out=sub_usage,
+            checkpoint_manager=checkpoint_manager,
+            mcp_manager=mcp_manager, _depth=1,
+            _max_steps=MAX_SUBAGENT_STEPS,
+            _deadline=time.monotonic() + timeout)
+    except AgentStopped:
+        _merge_usage(usage_out, sub_usage)
+        emit("subagent", call_id=call.id, subagent_type=sub_type,
+             task=task, status="error", detail="stopped")
+        if stop_event is not None and stop_event.is_set():
+            raise  # user pressed stop: the whole turn stops
+        return (f"<tool_error>subagent ({sub_type}) timed out after "
+                f"{timeout}s</tool_error>")
+    except Exception as e:  # model/network failure is data, not a crash
+        _merge_usage(usage_out, sub_usage)
+        emit("subagent", call_id=call.id, subagent_type=sub_type,
+             task=task, status="error", detail=f"{type(e).__name__}: {e}")
+        return (f"<tool_error>subagent ({sub_type}) failed: "
+                f"{type(e).__name__}: {e}</tool_error>")
+    _merge_usage(usage_out, sub_usage)
+    if not isinstance(report, str) or report.startswith(("[error:", "[stopped:")):
+        emit("subagent", call_id=call.id, subagent_type=sub_type,
+             task=task, status="error", detail=str(report)[:200])
+        return f"<tool_error>subagent ({sub_type}): {report}</tool_error>"
+    if len(report) > MAX_SUBAGENT_REPORT_CHARS:
+        report = (report[:MAX_SUBAGENT_REPORT_CHARS]
+                  + "\n… [report truncated]")
+    emit("subagent", call_id=call.id, subagent_type=sub_type, task=task,
+         status="done", usage=dict(sub_usage))
+    return f"[subagent {sub_type} report]\n{report}"
+
+
+def _merge_usage(usage_out, sub_usage):
+    if usage_out is None or not sub_usage:
+        return
+    with _USAGE_LOCK:
+        for k, v in sub_usage.items():
+            usage_out[k] = usage_out.get(k, 0) + v

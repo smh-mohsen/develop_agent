@@ -24,6 +24,10 @@
 #   remembers one host for web_fetch and the tool for web_search; an
 #   allow rule (WebFetch(https://docs.example.com/*), WebSearch) frees
 #   them explicitly.  They stay available in plan/review mode.
+# - Delegation (task) itself is allowed: the subagent's own tool calls
+#   pass through this same gate, so prompting for the delegation too
+#   would double-ask. A project rule (Task / Task(explore)) can still
+#   ask or deny it.
 # - MCP tools (mcp__<server>__<tool>, see mcp.py) can do anything their
 #   server can, so they ask by default. A project allow rule naming the
 #   tool (or a glob like mcp__files__*) frees it explicitly, and "always"
@@ -230,6 +234,8 @@ def classify(tool, args, allowlist, rules=None, settings_error=None):
             else args.get("query", "")
         return Decision.ASK, (f"{tool}: {target} "
                               "(network request leaves this machine)")
+    if tool == "task":
+        return Decision.ALLOW, "delegate to subagent (its tools still ask)"
     if tool == "background_stop":
         # Killing can take down a server the user relies on, so it asks;
         # an allow rule (BackgroundStop) is the explicit way to free it.

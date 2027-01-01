@@ -163,7 +163,7 @@ def _compact_now(messages):
 def _parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="devagent",
-        description="devagent — a coding agent with eleven tools, permissions, "
+        description="devagent — a coding agent with twelve tools, permissions, "
                     "AGENTS.md project memory, automatic compaction, and a "
                     "local Web UI.")
     parser.add_argument("--cwd", default=".", metavar="DIR",
@@ -325,8 +325,17 @@ def main(argv=None):
             print(delta, end="", flush=True)
 
         def on_event(kind, data):
-            if kind == "tool_call":
-                print(f"\n\x1b[2m⚙ {data.get('name')}…\x1b[0m", flush=True)
+            if kind == "subagent":
+                label = data.get("subagent_type") or ""
+                status = data.get("status") or ""
+                detail = data.get("detail") or ""
+                print(f"\x1b[2m⛓ subagent[{label}] {status}"
+                      f"{' · ' + detail if detail else ''}\x1b[0m",
+                      flush=True)
+            elif kind == "tool_call":
+                indent = "  " if data.get("parent_call_id") else ""
+                print(f"\n\x1b[2m{indent}⚙ {data.get('name')}…\x1b[0m",
+                      flush=True)
             elif kind == "step" and data.get("step", 1) > 1:
                 print(f"\x1b[2m(step {data['step']})\x1b[0m", flush=True)
             elif kind == "checkpoint":
@@ -338,12 +347,18 @@ def main(argv=None):
         checkpoint_manager = CheckpointManager(
             CheckpointStore(state_dir, os.getcwd(), session["id"]),
             label=text)
+        # Read shared settings for every turn so a limit changed in the
+        # Web UI applies to the next CLI turn without a restart.
+        turn_settings = webstore.load_settings(state_dir)
         print()
         try:
-            answer = run_agent(messages, ask_user, on_event=on_event,
-                               on_text=on_text, usage_out=turn_usage,
-                               checkpoint_manager=checkpoint_manager,
-                               mcp_manager=mcp_manager)
+            answer = run_agent(
+                messages, ask_user, on_event=on_event,
+                on_text=on_text, usage_out=turn_usage,
+                checkpoint_manager=checkpoint_manager,
+                mcp_manager=mcp_manager,
+                max_parallel_subagents=turn_settings[
+                    webstore.MAX_PARALLEL_SUBAGENTS_KEY])
         except (KeyboardInterrupt, AgentStopped):
             print("\n[interrupted]")
             add_usage(session_usage, turn_usage)

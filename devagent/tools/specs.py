@@ -73,6 +73,23 @@ TOOL_SPECS = [
          "web_fetch before relying on it, and cite sources.",
          {"query": {"type": "string"}},
          ["query"]),
+    spec("task",
+         "Delegate a self-contained task to a subagent with fresh context. "
+         "It returns only a final report; its intermediate work does not "
+         "enter this conversation. subagent_type=explore is read-only "
+         "(search/read/web); general can also edit and run commands, with "
+         "the same permission prompts. Use for independent investigation "
+         "or a separable chunk of work; issue several task calls in one "
+         "turn to run them in parallel. The task text must carry every "
+         "fact and constraint the subagent needs -- it cannot see this "
+         "conversation. Subagents cannot delegate further.",
+         {"task": {"type": "string",
+                   "description": "complete, self-contained instructions"},
+          "subagent_type": {"type": "string",
+                            "enum": ["explore", "general"]},
+          "timeout_s": {"type": "integer",
+                        "description": "default 600, max 1800"}},
+         ["task", "subagent_type"]),
     spec("grep_search",
          "Search file contents with a regex. Returns matching lines with "
          "file:line refs. Use this instead of running grep in run_bash.",
