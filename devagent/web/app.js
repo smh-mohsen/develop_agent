@@ -102,6 +102,9 @@
     cancelProviderEditBtn: $("cancelProviderEditBtn"),
     saveProviderBtn: $("saveProviderBtn"),
     checkpointList: $("checkpointList"),
+    backgroundList: $("backgroundList"),
+    refreshBackgroundBtn: $("refreshBackgroundBtn"),
+    bgRunningCount: $("bgRunningCount"),
     refreshCheckpointsBtn: $("refreshCheckpointsBtn"),
     rollbackDialog: $("rollbackDialog"),
     rollbackLabel: $("rollbackLabel"),
@@ -136,6 +139,8 @@
     projectSettingsSaving: false,
     checkpointBusy: false,
     checkpoints: [],
+    backgroundProcesses: [],
+    bgOpenOutputs: {},
     seenCheckpointIds: null,
     freshCheckpointIds: new Set(),
     unseenCheckpointCount: 0,
@@ -170,6 +175,7 @@
     { name: "/clear", desc: "پاک‌کردن گفتگوی فعال" },
     { name: "/settings", desc: "ارائه‌دهنده‌ها، قوانین مجوز، قلاب‌ها و سرورهای MCP" },
     { name: "/checkpoints", desc: "نمایش فایل‌های تغییرکردهٔ این گفتگو" },
+    { name: "/bg", desc: "نمایش فرایندهای پس‌زمینه" },
     { name: "/help", desc: "بازکردن راهنمای دستورها" },
     { name: "/exit", desc: "راهنمای بستن Web UI" },
   ];
@@ -1335,6 +1341,117 @@
     });
   }
 
+
+  // ------------------------------------------------------------------
+  // Background processes (dev servers / watchers)
+  // ------------------------------------------------------------------
+
+  function renderBackground() {
+    if (!els.backgroundList) return;
+    const procs = Array.isArray(state.backgroundProcesses)
+      ? state.backgroundProcesses : [];
+    const running = procs.filter((x) => x.running).length;
+    if (els.bgRunningCount) {
+      els.bgRunningCount.hidden = !running;
+      els.bgRunningCount.textContent = running
+        ? `${faNum(running)} در حال اجرا` : "";
+    }
+    els.backgroundList.textContent = "";
+    if (!procs.length) {
+      els.backgroundList.appendChild(div("chat-list-empty",
+        "فرایند پس‌زمینه‌ای نیست؛ سرور یا واچر را ایجنت با run_bash پس‌زمینه شروع می‌کند."));
+      return;
+    }
+    procs.forEach((proc) => {
+      const item = div("checkpoint-item bg-item"
+        + (proc.running ? " is-running" : " is-exited"));
+      item.setAttribute("role", "listitem");
+      const head = div("checkpoint-head");
+      head.appendChild(span("checkpoint-id", proc.id));
+      if (proc.running) {
+        const stopBtn = el("button", "checkpoint-rollback-btn bg-stop-btn", "توقف");
+        stopBtn.type = "button";
+        stopBtn.title = "توقف این فرایند و فرزندانش";
+        stopBtn.addEventListener("click", () => stopBackground(proc.id));
+        head.appendChild(stopBtn);
+      }
+      item.appendChild(head);
+      const cmd = div("checkpoint-files", proc.command || "");
+      cmd.dir = "ltr";
+      item.appendChild(cmd);
+      item.appendChild(div("checkpoint-meta", proc.running
+        ? `● در حال اجرا · ${faNum(Math.round(proc.runtime_s || 0))} ثانیه`
+        : `پایان‌یافته با کد ${faNum(proc.exit_code ?? 0)} · ${faNum(Math.round(proc.runtime_s || 0))} ثانیه`));
+      const outBtn = el("button", "checkpoint-toggle-btn",
+        state.bgOpenOutputs[proc.id] != null ? "بستن خروجی" : "مشاهده خروجی");
+      outBtn.type = "button";
+      outBtn.addEventListener("click", () => toggleBackgroundOutput(proc.id));
+      item.appendChild(outBtn);
+      if (state.bgOpenOutputs[proc.id] != null) {
+        const pre = el("pre", "bg-output", state.bgOpenOutputs[proc.id] || "(هنوز خروجی ندارد)");
+        pre.dir = "ltr";
+        item.appendChild(pre);
+      }
+      els.backgroundList.appendChild(item);
+    });
+  }
+
+  async function refreshBackground() {
+    try {
+      const res = await fetch("/api/background",
+        { headers: { Accept: "application/json" } });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      state.backgroundProcesses = data.processes || [];
+      // Keep open output views fresh while their process runs.
+      for (const id of Object.keys(state.bgOpenOutputs)) {
+        const proc = state.backgroundProcesses.find((x) => x.id === id);
+        if (proc && proc.running) await loadBackgroundOutput(id, true);
+      }
+      renderBackground();
+    } catch (err) { /* polling: stay quiet */ }
+  }
+
+  async function loadBackgroundOutput(id, quiet) {
+    try {
+      const res = await fetch(
+        `/api/background/output?id=${encodeURIComponent(id)}`,
+        { headers: { Accept: "application/json" } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "خواندن خروجی ناموفق بود.");
+      state.bgOpenOutputs[id] = data.output || "";
+    } catch (err) {
+      if (!quiet) toast(err.message || "خواندن خروجی ناموفق بود.", "error");
+    }
+  }
+
+  async function toggleBackgroundOutput(id) {
+    if (state.bgOpenOutputs[id] != null) {
+      delete state.bgOpenOutputs[id];
+      renderBackground();
+      return;
+    }
+    await loadBackgroundOutput(id, false);
+    renderBackground();
+  }
+
+  async function stopBackground(id) {
+    try {
+      const res = await fetch("/api/background/stop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "توقف فرایند ناموفق بود.");
+      state.backgroundProcesses = data.processes || [];
+      renderBackground();
+      toast(`فرایند ${id} متوقف شد.`, "info");
+    } catch (err) {
+      toast(err.message || "توقف فرایند ناموفق بود.", "error");
+    }
+  }
+
   async function refreshCheckpoints(showToast) {
     try {
       const res = await fetch("/api/checkpoints", { headers: { Accept: "application/json" } });
@@ -2067,6 +2184,11 @@
       showFilesSidebar();
       return;
     }
+    if (name === "/bg") {
+      await refreshBackground();
+      showFilesSidebar();
+      return;
+    }
     if (name === "/exit" || name === "/quit") {
       toast("برای بستن Web UI، در ترمینال Ctrl+C بزنید.", "info");
       return;
@@ -2462,6 +2584,9 @@
     run_bash: "اجرای دستور شل",
     glob_files: "پیدا کردن فایل‌ها",
     grep_search: "جست‌وجو در فایل‌ها",
+    background_list: "فهرست فرایندهای پس‌زمینه",
+    background_output: "خروجی فرایند پس‌زمینه",
+    background_stop: "توقف فرایند پس‌زمینه",
   };
 
   const STATUS_LABELS = {
@@ -2481,7 +2606,10 @@
       case "edit_file":
         return String(a.path ?? "");
       case "run_bash":
-        return String(a.command ?? "");
+        return String(a.command ?? "") + (a.background ? "  (پس‌زمینه)" : "");
+      case "background_output":
+      case "background_stop":
+        return String(a.process_id ?? "");
       case "glob_files":
         return String(a.pattern ?? "");
       case "grep_search":
@@ -2944,6 +3072,7 @@
     updateSidebar();
     renderChatList();
     renderCheckpoints();
+    renderBackground();
     updateSettingsButtons();
     renderAttachments();
     renderChat();
@@ -3003,6 +3132,7 @@
       btn.addEventListener("click", saveProjectSettings);
     });
     if (els.refreshCheckpointsBtn) els.refreshCheckpointsBtn.addEventListener("click", () => refreshCheckpoints(true));
+    if (els.refreshBackgroundBtn) els.refreshBackgroundBtn.addEventListener("click", () => refreshBackground());
     if (els.confirmRollbackBtn) els.confirmRollbackBtn.addEventListener("click", confirmRollback);
     if (els.cancelRollbackBtn) els.cancelRollbackBtn.addEventListener("click", () => { pendingRollback = null; closeDialog(els.rollbackDialog); });
     if (els.closeRollbackBtn) els.closeRollbackBtn.addEventListener("click", () => { pendingRollback = null; closeDialog(els.rollbackDialog); });
@@ -3170,6 +3300,8 @@
   initTheme();
   applySidebarState();
   bindEvents();
+  refreshBackground();
+  window.setInterval(refreshBackground, 3000);
   updateSettingsButtons();
   updateComposer();
   connect();

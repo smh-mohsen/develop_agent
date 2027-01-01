@@ -35,6 +35,7 @@ from .context.compact import compact
 from .context.prefetch import project_snapshot
 from .context.system import build_system_prompt
 from .tools.fs import READ_STATE
+from .tools.background import MANAGER as BG_MANAGER
 
 STATIC_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 STATIC_TYPES = {
@@ -815,6 +816,7 @@ class AgentSession:
             # MCP servers belong to the project: shut the old project's
             # down and connect the new project's.
             self.mcp_manager.close()
+            BG_MANAGER.stop_all()  # belonged to the old project
             self.mcp_manager = McpManager(self.cwd)
             self.mcp_manager.ensure_current()
             # Relative paths are now in a different project; drop any armed
@@ -1301,6 +1303,7 @@ class AgentSession:
                 return
             self.closed = True
             self.mcp_manager.close()
+            BG_MANAGER.stop_all()
             for entry in self._pending.values():
                 if not entry.get("resolved"):
                     entry["decision"] = "no"
@@ -1524,6 +1527,18 @@ class WebHandler(BaseHTTPRequestHandler):
                                       "این نوبت تغییر فایل پیدا نشد.")
             except ValueError as e:
                 self._send_error_json(400, "bad_checkpoint", str(e))
+            else:
+                self._send_json(200, payload)
+            return
+        if path == "/api/background":
+            self._send_json(200, {"processes": BG_MANAGER.entries()})
+            return
+        if path == "/api/background/output":
+            qs = parse_qs(urlparse(self.path).query)
+            payload = BG_MANAGER.output_snapshot((qs.get("id") or [""])[0])
+            if payload is None:
+                self._send_error_json(404, "background_not_found",
+                                      "این فرایند پس‌زمینه پیدا نشد.")
             else:
                 self._send_json(200, payload)
             return
@@ -1793,6 +1808,20 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True, **result})
             return
 
+        if path == "/api/background/stop":
+            process_id = data.get("id")
+            if not isinstance(process_id, str) or not process_id:
+                self._send_error_json(400, "bad_request",
+                                      "id must be a string")
+                return
+            if BG_MANAGER.output_snapshot(process_id) is None:
+                self._send_error_json(404, "background_not_found",
+                                      "این فرایند پس‌زمینه پیدا نشد.")
+                return
+            BG_MANAGER.stop(process_id)
+            self._send_json(200, {"ok": True,
+                                  "processes": BG_MANAGER.entries()})
+            return
         if path == "/api/checkpoints/rollback":
             selector = data.get("id", data.get("selector"))
             if selector is not None and not isinstance(selector, (str, int)):
