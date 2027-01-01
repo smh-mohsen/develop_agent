@@ -1,42 +1,92 @@
-# context/budget.py — you can't manage what you don't measure. A cheap token
-# estimate (~4 chars/token) is enough to decide WHEN to compact. Counting the
-# system prompt separately shows how much budget is fixed overhead vs history.
-# The tool definitions ride along on every model call too, so they are
-# counted as their own segment; leaving them out undercounts the real
-# prompt by roughly the size of the whole tool contract.
+# context/budget.py — you can't manage what you don't measure.
+#
+# The displayed budget must behave like the real context: it only grows
+# while messages are appended, and it drops only on compaction/reset.
+# Three mechanisms keep it honest and stable:
+#   1. The raw estimator weights non-ASCII (e.g. Persian) characters
+#      near one token each instead of 4 chars/token, so the raw number
+#      starts close to the provider's tokenizer.
+#   2. The DISPLAYED size is exact only: last provider prompt_tokens
+#      plus that call's completion_tokens (what the next call
+#      carries). Before the first call, or when usage is missing, it
+#      is unknown (dash) — never an estimate dressed as a fact.
+#   3. The estimator/calibration remain internal, only to decide when
+#      to compact. Nothing estimated is displayed as the budget.
+import hashlib
 import json
 
 from ..tools.specs import TOOL_SPECS
 
 
 def estimate_tokens(text):
-    return len(str(text)) // 4  # good enough for a budget decision
+    """Rough token count: ASCII ~4 chars/token, non-ASCII ~0.8/char.
+
+    Persian/Arabic script tokenizes far denser than English in common
+    BPE vocabularies; counting it at 4 chars/token undercounts badly
+    and forces calibration to swing the displayed numbers around.
+    """
+    s = str(text)
+    non_ascii = sum(1 for ch in s if ord(ch) > 127)
+    ascii_chars = len(s) - non_ascii
+    return int(ascii_chars / 4 + non_ascii * 0.8)
 
 
-# Calibration: provider-reported prompt tokens vs our estimate, learned
-# from real calls so the compaction trigger tracks the actual tokenizer.
+# Calibration: provider-reported prompt tokens vs our raw estimate,
+# learned gently so segment numbers never visibly jump between turns.
 _calibration = 1.0
+_CALIBRATION_WEIGHT = 0.15
+_CALIBRATION_MIN = 0.7
+_CALIBRATION_MAX = 1.4
+
+# Per-conversation anchor + last displayed breakdown, keyed by the
+# identity of the messages list (web session / CLI REPL keep one list
+# per conversation). A fingerprint of the anchored prefix detects
+# compaction/reset, which legitimately lets the total drop.
+_exact = {}
 
 
-def calibrate(estimated, actual):
-    """Learn chars->tokens factor from one provider usage report."""
+def _fingerprint(messages):
+    # System prompt excluded: it is rebuilt on load, and that must not
+    # invalidate the exact record persisted with the chat.
+    h = hashlib.sha256()
+    for m in messages[1:] if messages and messages[0].get("role") == "system" else messages:
+        h.update(str(m.get("role") or "").encode())
+        h.update(b"\0")
+        h.update(str(m.get("content") or "").encode())
+        h.update(b"\0")
+        for call in m.get("tool_calls") or []:
+            fn = call.get("function") or {}
+            h.update(str(fn.get("name") or "").encode())
+            h.update(str(fn.get("arguments") or "").encode())
+            h.update(b"\0")
+    return h.hexdigest()
+
+
+def calibrate(estimated, actual, messages=None, specs=None):
+    """Learn from one provider usage report (internal estimate only).
+
+    `estimated` is the (calibrated) count_context() from just before
+    the call; `actual` is the provider's prompt_tokens for that call.
+    This only tunes the internal compaction trigger; the displayed
+    budget comes from record_exact_usage(), never from here.
+    """
     global _calibration
     if estimated and actual and estimated > 0 and actual > 0:
-        # `estimated` already includes the current calibration factor;
-        # compare against the raw estimate so repeated reports converge
-        # on the provider's real chars->tokens ratio instead of its root.
-        ratio = actual / (estimated / _calibration)
+        raw = estimated / _calibration
+        ratio = actual / raw
         if 0.25 <= ratio <= 4.0:  # ignore wild outliers
-            _calibration = 0.5 * _calibration + 0.5 * ratio
+            target = min(max(ratio, _CALIBRATION_MIN), _CALIBRATION_MAX)
+            _calibration += _CALIBRATION_WEIGHT * (target - _calibration)
     return _calibration
 
 
 def reset_calibration():
     global _calibration
     _calibration = 1.0
+    _exact.clear()
 
 
-def count_messages(messages):
+def _raw_messages(messages):
     total = 0
     for m in messages:
         total += estimate_tokens(m.get("content") or "")
@@ -46,18 +96,34 @@ def count_messages(messages):
             fn = call.get("function") or {}
             total += estimate_tokens(fn.get("name") or "")
             total += estimate_tokens(fn.get("arguments") or "")
-    return int(total * _calibration)
+    return total
+
+
+def _raw_tools(specs=None):
+    if specs is None:
+        specs = TOOL_SPECS
+    return estimate_tokens(json.dumps(specs))
+
+
+def _raw_context(messages, specs=None):
+    return _raw_messages(messages) + _raw_tools(specs)
+
+
+def count_messages(messages):
+    return int(_raw_messages(messages) * _calibration)
 
 
 def count_tools(specs=None):
     """Estimated tokens of the tool definitions sent with every call."""
-    if specs is None:
-        specs = TOOL_SPECS
-    return int(estimate_tokens(json.dumps(specs)) * _calibration)
+    return int(_raw_tools(specs) * _calibration)
 
 
 def count_context(messages, specs=None):
-    """Everything the provider sees: messages plus tool definitions."""
+    """Internal estimate of everything the provider sees.
+
+    Used only for the compaction trigger. The displayed budget is
+    exact provider usage (see context_breakdown), never this number.
+    """
     return count_messages(messages) + count_tools(specs)
 
 
@@ -66,8 +132,48 @@ RESERVE_FOR_REPLY = 8_000  # leave room for the model to answer
 COMPACT_AT = CONTEXT_WINDOW - RESERVE_FOR_REPLY - 20_000  # trigger threshold
 
 
+def record_exact_usage(messages, prompt_tokens, completion_tokens):
+    """Remember the exact size after a model call.
+
+    Displayed context = prompt_tokens + completion_tokens of the most
+    recent call: exactly what the next call carries. Missing usage
+    clears the record so the UI shows unknown, not an estimate.
+    """
+    if prompt_tokens is None or completion_tokens is None:
+        _exact.pop(id(messages), None)
+        return
+    _exact[id(messages)] = {
+        "prompt_tokens": int(prompt_tokens),
+        "completion_tokens": int(completion_tokens),
+        "count": len(messages),
+        "fingerprint": _fingerprint(messages),
+    }
+
+
+def exact_record(messages):
+    """Persistable copy of the exact record, or None."""
+    exact = _exact.get(id(messages))
+    return dict(exact) if exact is not None else None
+
+
+def restore_exact(messages, record):
+    """Restore a persisted exact record for this conversation."""
+    if (isinstance(record, dict)
+            and isinstance(record.get("prompt_tokens"), int)
+            and isinstance(record.get("completion_tokens"), int)
+            and isinstance(record.get("count"), int)
+            and isinstance(record.get("fingerprint"), str)):
+        _exact[id(messages)] = dict(record)
+    else:
+        _exact.pop(id(messages), None)
+
+
 def context_report(messages):
-    total = count_context(messages)
+    b = context_breakdown(messages)
+    if b["total"] is None:
+        return (f"context: — / {CONTEXT_WINDOW:,} tokens "
+                f"(exact size unknown until the first model call)")
+    total = b["total"]
     pct = 100 * total / CONTEXT_WINDOW
     bar = "█" * int(pct / 5) + "░" * (20 - int(pct / 5))
     status = "OK" if total < COMPACT_AT else "COMPACT SOON"
@@ -76,19 +182,27 @@ def context_report(messages):
 
 
 def context_breakdown(messages, specs=None):
-    """Split the estimate into system prompt, tool definitions, history.
+    """Exact displayed context size from provider usage.
 
-    Used by the `/context` command in the CLI and the web header bar.
-    The system prompt is messages[0]; tool definitions are sent with
-    every model call, so the total matches what the provider charges.
+    total = last call's prompt_tokens + completion_tokens. Before the
+    first call, after compaction/reset (history rewritten), or when
+    the provider reported no usage, total is None (shown as a dash).
+    No estimated segment split is presented as exact.
     """
-    system = count_messages(messages[:1])
-    tools = count_tools(specs)
-    conversation = count_messages(messages[1:])
+    exact = _exact.get(id(messages))
+    if exact is not None and (
+            len(messages) < exact["count"]
+            or _fingerprint(messages[:exact["count"]])
+            != exact["fingerprint"]):
+        del _exact[id(messages)]
+        exact = None
+    if exact is None:
+        return {"total": None, "prompt_tokens": None,
+                "completion_tokens": None,
+                "messages": max(len(messages) - 1, 0)}
     return {
-        "system": system,
-        "tools": tools,
-        "conversation": conversation,
-        "total": system + tools + conversation,
+        "total": exact["prompt_tokens"] + exact["completion_tokens"],
+        "prompt_tokens": exact["prompt_tokens"],
+        "completion_tokens": exact["completion_tokens"],
         "messages": max(len(messages) - 1, 0),
     }

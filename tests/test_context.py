@@ -159,54 +159,49 @@ def test_budget_constants_reserve_room():
     assert budget.COMPACT_AT < budget.CONTEXT_WINDOW - budget.RESERVE_FOR_REPLY
 
 
-def test_context_report_ok_and_compact_soon():
-    # even an empty history sends the tool definitions with every call
-    tools = budget.count_tools()
-    assert tools > 0
-    assert budget.context_report([]).startswith(
-        f"context: {tools:,} / 128,000 tokens ")
-    assert budget.context_report([]).endswith(" 0% [OK]")
-    assert "█" * 20 in budget.context_report([]) + "█" * 20  # bar chars exist
-
-    # 100,000 tokens == 400,000 chars at 4 chars/token: exactly the threshold
-    heavy = [{"role": "user", "content": "x" * 400_000}]
-    report = budget.context_report(heavy)
-    assert report.startswith(
-        f"context: {100_000 + tools:,} / 128,000 tokens ")
-    assert report.endswith("79% [COMPACT SOON]")
-    assert "█" * 15 + "░" * 5 in report
-
-    light = [{"role": "user", "content": "x" * 40_000}]  # 10,000 tokens = 8%
-    assert budget.context_report(light).endswith(" 8% [OK]")
+def test_context_report_unknown_until_first_call_then_exact():
+    msgs = [{"role": "system", "content": "s" * 4000},
+            {"role": "user", "content": "سلام"}]
+    # No estimate is displayed before the provider reports usage.
+    assert budget.context_report(msgs).startswith("context: — / 128,000")
+    budget.record_exact_usage(msgs, 2582, 16)
+    report = budget.context_report(msgs)
+    assert report.startswith("context: 2,598 / 128,000 tokens ")
+    assert report.endswith(" 2% [OK]")
 
 
-def test_context_breakdown_splits_system_from_conversation():
-    msgs = [
-        {"role": "system", "content": "s" * 40},       # 10
-        {"role": "user", "content": "u" * 40},         # 10
-        {"role": "assistant", "content": None},        # 0
-        {"role": "tool", "content": "t" * 20},         # 5
-    ]
+def test_context_breakdown_exact_only():
+    msgs = [{"role": "system", "content": "s" * 40},
+            {"role": "user", "content": "u" * 40}]
+    assert budget.context_breakdown(msgs) == {
+        "total": None, "prompt_tokens": None,
+        "completion_tokens": None, "messages": 1}
+    budget.record_exact_usage(msgs, 2582, 16)
+    msgs.append({"role": "assistant", "content": "پاسخ"})
     b = budget.context_breakdown(msgs)
-    assert b["system"] == 10 and b["conversation"] == 15
-    assert b["tools"] == budget.count_tools() > 0
-    assert b["total"] == 25 + b["tools"] and b["messages"] == 3
-    # no messages still carries the tool definitions
-    assert budget.context_breakdown([])["total"] == budget.count_tools()
-    assert budget.context_breakdown(msgs, specs=[]) == {
-        "system": 10, "tools": 0, "conversation": 15,
-        "total": 25, "messages": 3}
+    # Screenshot numbers: 2,582 input + 16 output = 2,598 exact.
+    assert b == {"total": 2598, "prompt_tokens": 2582,
+                 "completion_tokens": 16, "messages": 2}
+    # Missing usage clears back to unknown, never an estimate.
+    budget.record_exact_usage(msgs, None, None)
+    assert budget.context_breakdown(msgs)["total"] is None
 
 
-def test_calibration_converges_with_tool_specs_included():
+def test_exact_context_clears_on_compaction():
+    msgs = [{"role": "system", "content": "s" * 4000}]
+    for i in range(10):
+        msgs.append({"role": "user", "content": "u" * 2000})
+    budget.record_exact_usage(msgs, 9000, 100)
+    assert budget.context_breakdown(msgs)["total"] == 9100
+    msgs[:] = [msgs[0], {"role": "user", "content": "summary"}]
+    assert budget.context_breakdown(msgs)["total"] is None
+
+
+def test_internal_estimate_still_counts_tools_for_compaction():
     msgs = [{"role": "system", "content": "s" * 4828},
             {"role": "user", "content": "u" * 4300}]
-    raw = budget.count_context(msgs)
-    actual = 3986  # provider prompt_tokens, tool definitions included
-    assert raw < actual  # chars/4 undercounts, tools now included
-    for _ in range(30):
-        budget.calibrate(budget.count_context(msgs), actual)
-    assert abs(budget.count_context(msgs) - actual) < actual * 0.02
+    assert budget.count_tools() > 0
+    assert budget.count_context(msgs) > budget.count_messages(msgs)
 
 
 # --------------------------------------------------------------------------
@@ -362,3 +357,11 @@ def test_project_snapshot_default_cwd_and_empty(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     out = prefetch.project_snapshot()
     assert out == "# Project files (pre-loaded so you don't need to glob first)\n"
+
+
+
+def test_estimate_tokens_weights_persian_near_one_per_char():
+    persian = "سلام دنیا این یک پیام فارسی برای تست برآورد توکن است"
+    est = budget.estimate_tokens(persian)
+    assert est > len(persian) // 2
+    assert budget.estimate_tokens("x" * 400) == 100  # ASCII unchanged

@@ -191,8 +191,10 @@ def test_session_snapshot_first_turn_prefetch_and_timeline(tmp_path, monkeypatch
         ctx = snap["context"]
         assert ctx["window"] == webui.CONTEXT_WINDOW
         assert ctx["compact_at"] == webui.COMPACT_AT
-        assert ctx["total"] == ctx["system"] + ctx["tools"] + ctx["conversation"]
-        assert ctx["tools"] > 0
+        # Exact-only: unknown before the first model call.
+        assert ctx["total"] is None
+        assert ctx["prompt_tokens"] is None
+        assert ctx["completion_tokens"] is None
         assert ctx["messages"] == 0
 
         q = session.subscribe()
@@ -380,7 +382,7 @@ def test_session_compact_success_short_failure_and_reset(tmp_path, monkeypatch):
         ])
         q = session.subscribe()
         q.get(timeout=2)  # snapshot
-        before_total = session.context_info()["total"]
+        assert session.context_info()["total"] is None
 
         monkeypatch.setattr(
             webui, "compact",
@@ -389,7 +391,7 @@ def test_session_compact_success_short_failure_and_reset(tmp_path, monkeypatch):
         result = session.compact_now()
         events = _until(q, lambda e: e["type"] == "turn_done")
         assert result["compacted"] is True
-        assert result["context"]["total"] < before_total
+        assert result["context"]["total"] is None
         assert events[0]["type"] == "turn_start"
         note = next(e["item"] for e in events if e["type"] == "item")
         assert note["kind"] == "note" and note["tone"] == "good"
@@ -1197,3 +1199,48 @@ def test_web_ui_header_budget_and_directory_browser_markup():
     # Own messages start side, model messages end side (RTL swap).
     assert ".msg-user {\n  align-self: flex-start;" in css
     assert ".msg-assistant {\n  align-self: flex-end;" in css
+
+
+def test_context_exact_totals_are_per_chat_and_persisted(tmp_path, monkeypatch):
+    from devagent.context import budget as budget_mod
+    monkeypatch.chdir(tmp_path)
+    state_dir = tmp_path / "state"
+    session = webui.AgentSession(str(tmp_path), prefetch=False,
+                                 state_dir=str(state_dir))
+    try:
+        first_id = session.snapshot()["active_chat_id"]
+        # Simulate two model calls in the first chat.
+        session.messages.append({"role": "user", "content": "سلام"})
+        budget_mod.record_exact_usage(session.messages, 2582, 16)
+        chat = session.chats[first_id]
+        chat["usage"] = {"prompt_tokens": 2582 + 2598,
+                         "completion_tokens": 16 + 20,
+                         "total_tokens": 2582 + 2598 + 36}
+        ctx = session.context_info()
+        assert ctx["total"] == 2598
+        assert ctx["conversation_prompt_tokens"] == 5180
+        assert ctx["conversation_completion_tokens"] == 36
+        assert ctx["conversation_total_tokens"] == 5216
+
+        second_id = session.create_chat()
+        ctx = session.context_info()
+        assert ctx["total"] is None  # new chat: unknown until first call
+        assert ctx["conversation_total_tokens"] == 0
+
+        session.select_chat(first_id)
+        ctx = session.context_info()
+        assert ctx["total"] == 2598
+        assert ctx["conversation_total_tokens"] == 5216
+        with session.lock:
+            session._persist_locked()
+    finally:
+        session.close()
+
+    reopened = webui.AgentSession(str(tmp_path), prefetch=False,
+                                  state_dir=str(state_dir))
+    try:
+        ctx = reopened.context_info()
+        assert ctx["total"] == 2598
+        assert ctx["conversation_total_tokens"] == 5216
+    finally:
+        reopened.close()

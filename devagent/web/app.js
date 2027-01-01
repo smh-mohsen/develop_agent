@@ -18,18 +18,17 @@
     ctxPercent: $("ctxPercent"),
     ctxStatus: $("ctxStatus"),
     contextMeter: $("contextMeter"),
-    meterSystem: $("meterSystem"),
-    meterConversation: $("meterConversation"),
-    meterTools: $("meterTools"),
+    meterFill: $("meterFill"),
+    
     meterMarker: $("meterMarker"),
-    ctxSystem: $("ctxSystem"),
-    ctxConversation: $("ctxConversation"),
-    ctxTools: $("ctxTools"),
+    ctxPrompt: $("ctxPrompt"),
+    ctxCompletion: $("ctxCompletion"),
+    ctxConversationTotal: $("ctxConversationTotal"),
+    ctxConversationPrompt: $("ctxConversationPrompt"),
+    ctxConversationCompletion: $("ctxConversationCompletion"),
     ctxMessages: $("ctxMessages"),
     ctxThreshold: $("ctxThreshold"),
-    ctxBarSystem: $("ctxBarSystem"),
-    ctxBarConversation: $("ctxBarConversation"),
-    ctxBarTools: $("ctxBarTools"),
+    ctxBarFill: $("ctxBarFill"),
     ctxBarPercent: $("ctxBarPercent"),
     refreshContextBtn: $("refreshContextBtn"),
     compactBtn: $("compactBtn"),
@@ -140,7 +139,7 @@
     attachments: [],
     timeline: [],
     pendingPermission: null,
-    context: { system: 0, tools: 0, conversation: 0, total: 0, messages: 0, window: 128000, compact_at: 100000 },
+    context: { total: null, prompt_tokens: null, completion_tokens: null, messages: 0, window: 128000, compact_at: 100000 },
   };
 
   const AGENT_MODES = [
@@ -419,37 +418,37 @@
     if (!ctx) return;
     state.context = ctx;
     const windowSize = Number(ctx.window) || 128000;
-    const total = Number(ctx.total) || 0;
+    const known = ctx.total !== null && ctx.total !== undefined;
+    const total = known ? Number(ctx.total) : null;
     const compactAt = Number(ctx.compact_at) || 0;
     const clamp = (v) => Math.max(0, Math.min(100, v));
-    const sysPct = clamp((100 * (Number(ctx.system) || 0)) / windowSize);
-    const toolsPct = clamp((100 * (Number(ctx.tools) || 0)) / windowSize);
-    const convPct = clamp((100 * (Number(ctx.conversation) || 0)) / windowSize);
-    const pct = (100 * total) / windowSize;
+    const pct = known ? (100 * total) / windowSize : null;
 
-    els.ctxTotal.textContent = faNum(total);
+    // Exact provider numbers only: before the first call (or when the
+    // provider reported no usage) show a dash, never an estimate.
+    els.ctxTotal.textContent = known ? faNum(total) : "—";
     els.ctxMax.textContent = faNum(windowSize);
-    els.ctxPercent.textContent = `${faNum(Math.round(pct))}٪`;
-    els.meterSystem.style.width = `${sysPct}%`;
-    if (els.meterTools) els.meterTools.style.width = `${toolsPct}%`;
-    els.meterConversation.style.width = `${convPct}%`;
-    if (els.ctxBarSystem) els.ctxBarSystem.style.width = `${sysPct}%`;
-    if (els.ctxBarTools) els.ctxBarTools.style.width = `${toolsPct}%`;
-    if (els.ctxBarConversation) els.ctxBarConversation.style.width = `${convPct}%`;
-    if (els.ctxBarPercent) els.ctxBarPercent.textContent = `${faNum(Math.round(pct))}٪`;
+    els.ctxPercent.textContent = known ? `${faNum(Math.round(pct))}٪` : "—";
+    if (els.meterFill) els.meterFill.style.width = `${known ? clamp(pct) : 0}%`;
+    if (els.ctxBarFill) els.ctxBarFill.style.width = `${known ? clamp(pct) : 0}%`;
+    if (els.ctxBarPercent) els.ctxBarPercent.textContent = known ? `${faNum(Math.round(pct))}٪` : "—";
     els.meterMarker.style.setProperty("inset-inline-start", `${clamp((100 * compactAt) / windowSize)}%`);
-    els.ctxSystem.textContent = faNum(ctx.system || 0);
-    if (els.ctxTools) els.ctxTools.textContent = faNum(ctx.tools || 0);
-    els.ctxConversation.textContent = faNum(ctx.conversation || 0);
+    if (els.ctxPrompt) els.ctxPrompt.textContent = ctx.prompt_tokens == null ? "—" : faNum(ctx.prompt_tokens);
+    if (els.ctxCompletion) els.ctxCompletion.textContent = ctx.completion_tokens == null ? "—" : faNum(ctx.completion_tokens);
+    if (els.ctxConversationTotal) els.ctxConversationTotal.textContent = faNum(ctx.conversation_total_tokens || 0);
+    if (els.ctxConversationPrompt) els.ctxConversationPrompt.textContent = faNum(ctx.conversation_prompt_tokens || 0);
+    if (els.ctxConversationCompletion) els.ctxConversationCompletion.textContent = faNum(ctx.conversation_completion_tokens || 0);
     els.ctxMessages.textContent = `${faNum(ctx.messages || 0)} پیام`;
     els.ctxThreshold.textContent = `فشرده‌سازی خودکار در ${faNum(compactAt)}`;
 
-    const near = compactAt > 0 && total >= compactAt;
+    const near = known && compactAt > 0 && total >= compactAt;
     els.ctxStatus.dataset.state = near ? "warn" : "ok";
-    els.ctxStatus.textContent = near ? "نیاز به فشرده‌سازی" : "پایدار";
+    els.ctxStatus.textContent = !known ? "نامشخص" : near ? "نیاز به فشرده‌سازی" : "پایدار";
     els.contextMeter.setAttribute(
       "aria-label",
-      `مصرف ${faNum(total)} از ${faNum(windowSize)} توکن، ${faNum(Math.round(pct))} درصد`
+      known
+        ? `مصرف دقیق ${faNum(total)} از ${faNum(windowSize)} توکن، ${faNum(Math.round(pct))} درصد`
+        : "اندازهٔ دقیق زمینه هنوز معلوم نیست"
     );
   }
 
@@ -1068,8 +1067,12 @@
       flashMeter();
       if (showToast) {
         const c = data.context;
-        const pct = c.window ? Math.round((100 * c.total) / c.window) : 0;
-        toast(`زمینه: ${faNum(c.total)} از ${faNum(c.window)} توکن (${faNum(pct)}٪)`, "info");
+        if (c.total == null) {
+          toast("اندازهٔ دقیق زمینه بعد از اولین فراخوانی مدل معلوم می‌شود.", "info");
+        } else {
+          const pct = c.window ? Math.round((100 * c.total) / c.window) : 0;
+          toast(`زمینه: ${faNum(c.total)} از ${faNum(c.window)} توکن (${faNum(pct)}٪)`, "info");
+        }
       }
     } catch (err) {
       if (showToast) toast(err.message || "به‌روزرسانی بودجه ناموفق بود.", "error");
