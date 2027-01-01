@@ -176,7 +176,37 @@ def test_web_endpoints_and_panel_markup(clean_manager, tmp_path,
         markup = fh.read()
     assert 'id="backgroundList"' in markup
     assert "فرایندهای پس‌زمینه" in markup
+    # Collapsed left pill tab carries its own running-count badge, so a
+    # hidden panel still signals a live background process.
+    assert 'id="backgroundSidebarBadge"' in markup
+    assert markup.index('id="toggleLeftSidebarBtn"') < \
+        markup.index('id="backgroundSidebarBadge"')
     with open(webui.STATIC_ROOT + "/app.js", encoding="utf-8") as fh:
         js = fh.read()
     assert "/api/background" in js and "/api/background/stop" in js
     assert '"/bg"' in js
+    # Polling and stop both funnel through the central setter that syncs
+    # the strip badge and announces newly started processes.
+    assert "setBackgroundProcesses(data.processes" in js
+    assert "updateBackgroundBadge" in js and "has-running-bg" in js
+    assert "bg-badge-pulse" in js and "knownRunningBackgroundIds" in js
+    assert "window.setInterval(refreshBackground, 3000)" in js
+    # Toast links straight to the panel when the sidebar is collapsed.
+    assert "مشاهده پنل" in js and "openBackgroundPanel" in js
+    assert "toast-action" in js
+    with open(webui.STATIC_ROOT + "/app.css", encoding="utf-8") as fh:
+        css = fh.read()
+    assert ".bg-strip-badge" in css and "@keyframes bg-badge-pulse" in css
+    assert ".toast-action" in css
+
+
+def test_exec_wrap_only_for_simple_commands():
+    assert bg._exec_wrapped("python3 -m http.server 8899") == \
+        "exec python3 -m http.server 8899"
+    assert bg._exec_wrapped("npm run dev") == "exec npm run dev"
+    # Compound / assignment / builtin commands keep their shell.
+    assert bg._exec_wrapped("cd sub && npm run dev") == \
+        "cd sub && npm run dev"
+    assert bg._exec_wrapped("PORT=3000 npm run dev") == \
+        "PORT=3000 npm run dev"
+    assert bg._exec_wrapped("echo hi > log.txt") == "echo hi > log.txt"

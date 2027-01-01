@@ -1,6 +1,9 @@
 import copy
 import http.client
 import json
+import re
+import socket
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -367,6 +370,87 @@ def test_session_with_real_run_agent_emits_tool_activity(tmp_path, monkeypatch):
         assert tool["output"] == call_update["patch"]["output"]
         assert snap["busy"] is False
     finally:
+        session.close()
+
+
+def test_background_http_server_survives_turn_and_serves(tmp_path,
+                                                           monkeypatch):
+    """End to end: agent starts http.server in background during a web
+    turn; after turn_done the port must actually answer, and stopping
+    it must close the port. Regression for "bg1 active but curl
+    connection refused"."""
+    from devagent.tools.background import MANAGER
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "index.html").write_text("bg-ok", encoding="utf-8")
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    command = f"{sys.executable} -m http.server {port}"
+    fake = FakeClient([
+        FakeMessage(tool_calls=[_call(
+            "run_bash",
+            {"command": command, "reason": "server", "background": True},
+            "c1")]),
+        FakeMessage(tool_calls=[_call(
+            "background_output", {"process_id": "bg1"}, "c2")]),
+        FakeMessage(content="active"),
+    ])
+    # The real manager is shared with the web layer; ids continue from
+    # earlier tests, so read the id back from the tool output instead
+    # of assuming bg1 in assertions below.
+    monkeypatch.setattr(agent, "client", fake)
+    session = webui.AgentSession(str(tmp_path), prefetch=False)
+    bg_id = None
+    try:
+        q = session.subscribe()
+        q.get(timeout=2)  # snapshot
+        session.start_turn("یه سرور ساده در پس‌زمینه اجرا کن")
+        deadline = time.monotonic() + 15
+        while True:
+            event = q.get(timeout=max(0.1, deadline - time.monotonic()))
+            if event["type"] == "permission_request":
+                assert session.resolve_permission(
+                    event["permission"]["id"], "yes")
+            if event["type"] == "turn_done":
+                break
+        tool = next(it for it in session.snapshot()["timeline"]
+                    if it["kind"] == "tool" and it["name"] == "run_bash")
+        match = re.search(r"background process (bg\d+): running",
+                          tool["output"])
+        assert match, tool["output"]
+        bg_id = match.group(1)
+        # The start result itself proves the bind (serving line), it is
+        # not just a live shell wrapper.
+        assert "Serving HTTP" in tool["output"]
+        # After the turn ended, the port really answers.
+        body = None
+        for _ in range(50):
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port,
+                                                  timeout=2)
+                conn.request("GET", "/index.html")
+                resp = conn.getresponse()
+                body = resp.read().decode("utf-8")
+                conn.close()
+                if resp.status == 200:
+                    break
+            except OSError:
+                time.sleep(0.1)
+        assert body == "bg-ok"
+        entry = next(e for e in MANAGER.entries() if e["id"] == bg_id)
+        assert entry["running"]
+        # Stopping closes the port.
+        MANAGER.stop(bg_id)
+        assert not next(e for e in MANAGER.entries()
+                        if e["id"] == bg_id)["running"]
+        with pytest.raises(OSError):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            conn.request("GET", "/index.html")
+            conn.getresponse().read()
+    finally:
+        if bg_id:
+            MANAGER.stop(bg_id)
         session.close()
 
 
