@@ -30,7 +30,8 @@ Web UI (which edits it from its settings page, so hand-editing is optional):
 
 Rule patterns are ``Tool(argument-pattern)`` (or a bare ``Tool`` for every
 call of that tool).  Tool names may be the display name (``Bash``, ``Edit``,
-``Write``, ``Read``, ``Glob``, ``Grep``) or the internal name (``run_bash``,
+``Write``, ``Read``, ``Glob``, ``Grep``, ``BackgroundList``,
+``BackgroundOutput``, ``BackgroundStop``) or the internal name (``run_bash``,
 ``edit_file``, ...).  For ``Bash`` the argument pattern matches the command:
 exact text, a ``prefix:*`` prefix, or a ``*`` glob.  For file tools it is a
 path glob (``**`` crosses folders, ``*`` does not; a pattern without ``/``
@@ -94,10 +95,17 @@ TOOL_ALIASES = {
     "read": "read_file", "read_file": "read_file",
     "glob": "glob_files", "glob_files": "glob_files",
     "grep": "grep_search", "grep_search": "grep_search",
+    "backgroundlist": "background_list", "background_list": "background_list",
+    "backgroundoutput": "background_output",
+    "background_output": "background_output",
+    "backgroundstop": "background_stop", "background_stop": "background_stop",
 }
 DISPLAY_NAMES = {
     "run_bash": "Bash", "edit_file": "Edit", "write_file": "Write",
     "read_file": "Read", "glob_files": "Glob", "grep_search": "Grep",
+    "background_list": "BackgroundList",
+    "background_output": "BackgroundOutput",
+    "background_stop": "BackgroundStop",
 }
 FILE_TOOLS = {"read_file", "write_file", "edit_file"}
 
@@ -151,7 +159,8 @@ def parse_rule_pattern(pattern):
         if tool is None:
             raise ValueError(
                 f"ابزار ناشناخته در قانون: {raw_tool} "
-                "(Bash, Edit, Write, Read, Glob, Grep, mcp__<server>__<tool>)")
+                "(Bash, Edit, Write, Read, Glob, Grep, BackgroundList, "
+                "BackgroundOutput, BackgroundStop, mcp__<server>__<tool>)")
     inner = match.group(2)
     if inner is not None:
         inner = inner.strip()
@@ -250,6 +259,9 @@ def rule_matches(rule, tool, args, project_dir="."):
         return _command_pattern_matches(inner, args.get("command", ""))
     if tool in FILE_TOOLS:
         return _path_pattern_matches(inner, args.get("path", ""), project_dir)
+    if tool in ("background_output", "background_stop"):
+        # e.g. BackgroundStop(bg1) or BackgroundOutput(bg*)
+        return fnmatch.fnmatchcase(str(args.get("process_id", "")), inner)
     # glob_files / grep_search: match against the search pattern argument.
     return fnmatch.fnmatchcase(str(args.get("pattern", "")), inner)
 

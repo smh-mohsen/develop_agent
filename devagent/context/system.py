@@ -22,6 +22,9 @@ code, identifiers, paths, and command output as they are.
   the result before moving on. Prefer small, surgical edits over rewrites,
   and do not refactor or reformat unrelated code.
 - Use grep_search and glob_files to explore; never `grep`/`find` via run_bash.
+- For a dev server or watcher use run_bash with background=true, then check
+  it with background_output; never run a never-exiting command in the
+  foreground. Stop background processes you no longer need.
 - Ask the user only when an ambiguity would materially change the outcome
   and cannot be resolved from the code. Otherwise state your assumption
   briefly and proceed.

@@ -9,6 +9,7 @@ import uuid
 
 from . import __version__, llm, webstore
 from .mcp import McpManager
+from .tools.background import MANAGER as BG_MANAGER
 from .checkpoints import CheckpointManager, CheckpointStore
 from .agent import ALLOWLIST, AgentStopped, run_agent
 from .usage import add_usage, empty_usage, format_usage
@@ -31,6 +32,9 @@ HELP = """Commands:
   /rollback [N|ID]  restore a checkpoint (default: newest; N = list number)
   /mcp       list MCP servers from .devagent/settings.json and their tools
   /mcp reload  reconnect MCP servers (after editing the settings file)
+  /bg        list background processes (servers/watchers)
+  /bg output ID  show a background process's recent output
+  /bg stop ID    stop a background process
   /help      show this help
   /exit      quit
 
@@ -159,7 +163,7 @@ def _compact_now(messages):
 def _parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="devagent",
-        description="devagent — a coding agent with six tools, permissions, "
+        description="devagent — a coding agent with nine tools, permissions, "
                     "AGENTS.md project memory, automatic compaction, and a "
                     "local Web UI.")
     parser.add_argument("--cwd", default=".", metavar="DIR",
@@ -248,6 +252,7 @@ def main(argv=None):
     # return path (one-shot, REPL exit, errors).
     mcp_manager = McpManager(os.getcwd())
     atexit.register(mcp_manager.close)
+    atexit.register(BG_MANAGER.stop_all)
     mcp_status = mcp_manager.ensure_current()
     for server in mcp_status:
         if server["status"] == "connected":
@@ -465,6 +470,17 @@ def main(argv=None):
             else:
                 mcp_manager.ensure_current()
             _print_mcp(mcp_manager)
+            continue
+        if text == "/bg" or text.startswith("/bg "):
+            parts = text.split()
+            if len(parts) == 1:
+                print(BG_MANAGER.list_text())
+            elif len(parts) == 3 and parts[1] == "output":
+                print(BG_MANAGER.output_text(parts[2]))
+            elif len(parts) == 3 and parts[1] == "stop":
+                print(BG_MANAGER.stop(parts[2]))
+            else:
+                print("usage: /bg | /bg output ID | /bg stop ID")
             continue
         if text.startswith("/"):
             print(f"unknown command: {text} — type /help")

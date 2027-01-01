@@ -24,12 +24,15 @@ from .tools.edit import edit_file
 from .tools.fs import read_file, write_file
 from .tools.permissions import always_key, classify, permission_meta, Decision
 from .tools.search import glob_files, grep_search
+from .tools.background import (background_list, background_output,
+                               background_stop)
 from .tools.shell import run_bash
 from .tools.specs import TOOL_SPECS
 
 MAX_STEPS = 40
 ALLOWLIST = set()  # grows as the user says "always allow"
-READ_ONLY_TOOLS = {"read_file", "glob_files", "grep_search"}
+READ_ONLY_TOOLS = {"read_file", "glob_files", "grep_search",
+                   "background_list", "background_output"}
 OVERFLOW_MARKERS = ("context_length", "context length", "maximum context",
                     "too many tokens", "prompt is too long",
                     "context window")
@@ -42,6 +45,9 @@ class AgentStopped(Exception):
 TOOLS = {  # name -> python function
     "read_file": read_file, "write_file": write_file, "edit_file": edit_file,
     "run_bash": run_bash, "glob_files": glob_files, "grep_search": grep_search,
+    "background_list": background_list,
+    "background_output": background_output,
+    "background_stop": background_stop,
 }
 
 
