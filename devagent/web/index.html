@@ -185,6 +185,15 @@
 
     <aside class="sidebar sidebar-left" id="filesSidebar" aria-label="پنل فایل‌های تغییرکرده">
       <div class="side-scroll">
+        <section class="side-section side-section-bg" aria-labelledby="sideBackgroundTitle">
+          <div class="side-label-row">
+            <h2 class="side-label" id="sideBackgroundTitle">فرایندهای پس‌زمینه <span class="bg-running-count" id="bgRunningCount" hidden></span></h2>
+            <button class="mini-add-btn" id="refreshBackgroundBtn" type="button" aria-label="به‌روزرسانی فرایندهای پس‌زمینه" title="به‌روزرسانی">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>
+            </button>
+          </div>
+          <div class="checkpoint-list bg-list" id="backgroundList" role="list" aria-label="فهرست فرایندهای پس‌زمینه"></div>
+        </section>
         <section class="side-section" aria-labelledby="sideCheckpointsTitle">
           <div class="side-label-row">
             <h2 class="side-label" id="sideCheckpointsTitle">فایل‌های تغییرکرده</h2>
@@ -227,6 +236,7 @@
             <li><code>/new</code><span>شروع یک گفتگوی تازه</span></li>
             <li><code>/clear</code><span>پاک‌کردن گفتگوی فعال</span></li>
             <li><code>/settings</code><span>ارائه‌دهنده‌ها، قوانین مجوز، قلاب‌ها و سرورهای MCP</span></li>
+            <li><code>/bg</code><span>فرایندهای پس‌زمینه در پنل سمت چپ؛ توقف و خروجی از همان‌جا</span></li>
             <li><code>/checkpoints</code><span>نمایش فایل‌های تغییرکردهٔ این گفتگو در پنل سمت چپ</span></li>
             <li><code>/help</code><span>بازکردن همین راهنما</span></li>
             <li><code>/exit</code><span>راهنمای بستن Web UI</span></li>

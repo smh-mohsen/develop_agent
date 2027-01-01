@@ -3764,3 +3764,20 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .checkpoint-item.is-new, .sidebar-strip-badge { animation: none; }
 }
+
+/* Background processes panel (left sidebar, above changed files). */
+.sidebar-left .side-section-bg { flex: 0 1 auto; }
+.sidebar-left .bg-list { max-height: 38vh; flex: none; }
+.bg-running-count {
+  font-size: 0.64rem; font-weight: 700; color: var(--emerald);
+  background: var(--emerald-soft); border-radius: 999px; padding: 1px 8px;
+}
+.bg-item.is-running { border-color: color-mix(in srgb, var(--emerald) 40%, rgba(255,255,255,0.08)); }
+.bg-item.is-exited { opacity: 0.75; }
+.bg-output {
+  font-family: var(--font-mono); font-size: 0.64rem; line-height: 1.5;
+  text-align: left; white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 180px; overflow-y: auto; margin: 4px 0 2px;
+  background: rgba(0,0,0,0.28); border-radius: 9px; padding: 7px 9px;
+  color: var(--forest-ink);
+}

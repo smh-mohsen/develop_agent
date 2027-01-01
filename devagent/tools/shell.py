@@ -21,7 +21,12 @@ def _kill_tree(proc):
             proc.kill()
 
 
-def run_bash(command, reason="", timeout_s=120):
+def run_bash(command, reason="", timeout_s=120, background=False):
+    if background:
+        # Long-running server/watcher: start it, return its id at once.
+        # Same permission gate as any run_bash call (see permissions.py).
+        from .background import MANAGER
+        return MANAGER.start(command, reason=reason)
     timeout_s = min(timeout_s or 120, 600)
     kwargs = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                   stdin=subprocess.DEVNULL,
@@ -51,7 +56,7 @@ def run_bash(command, reason="", timeout_s=120):
             proc.kill()
             proc.communicate()
         return (f"<tool_error>timed out after {timeout_s}s. If this is a "
-                f"server or watcher, it never exits - do not run it here."
+                f"server or watcher, rerun with background=true."
                 f"</tool_error>")
     out = ((stdout or "") + (stderr or "")).strip()
     if len(out) > MAX_OUT:  # keep head AND tail: errors

@@ -128,7 +128,7 @@ def test_run_bash_times_out_promptly_and_kills_the_child():
     out = run_bash(_py("import time; time.sleep(15); print('late')"), timeout_s=1)
     elapsed = time.time() - start
     assert "timed out after 1s" in out
-    assert "never exits" in out and "</tool_error>" in out
+    assert "background=true" in out and "</tool_error>" in out
     assert elapsed < 5, f"timeout took {elapsed:.1f}s (child process was not killed)"
 
 

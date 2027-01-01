@@ -1,4 +1,4 @@
-# tools/specs.py — the six tools, as the model sees them. A tool spec is a
+# tools/specs.py — the tools, as the model sees them. A tool spec is a
 # contract: name, one paragraph of WHEN-to-use, and a strict schema.
 def spec(name, description, props, required):
     return {"type": "function", "function": {
@@ -26,10 +26,31 @@ TOOL_SPECS = [
          ["path", "old_string", "new_string"]),
     spec("run_bash",
          "Run a shell command in the project directory and return its output. "
-         "Describe WHY in `reason`. Prefer read_file/grep_search over cat/grep.",
+         "Describe WHY in `reason`. Prefer read_file/grep_search over cat/grep. "
+         "For a long-running server or watcher set background=true: it starts "
+         "without blocking and returns a process id for background_output / "
+         "background_stop.",
          {"command": {"type": "string"}, "reason": {"type": "string"},
-          "timeout_s": {"type": "integer", "description": "default 120, max 600"}},
+          "timeout_s": {"type": "integer", "description": "default 120, max 600"},
+          "background": {"type": "boolean",
+                         "description": "start in background, return process id"}},
          ["command", "reason"]),
+    spec("background_list",
+         "List background processes started with run_bash(background=true): "
+         "id, running/exited state with exit code, runtime, command.",
+         {}, []),
+    spec("background_output",
+         "Read the recent output (tail) and current status of one background "
+         "process. Use to check a dev server started earlier, including "
+         "whether it crashed and with what exit code.",
+         {"process_id": {"type": "string", "description": "e.g. bg1"},
+          "tail_lines": {"type": "integer",
+                         "description": "max lines, default all kept tail"}},
+         ["process_id"]),
+    spec("background_stop",
+         "Stop one background process (kills its whole process group).",
+         {"process_id": {"type": "string", "description": "e.g. bg1"}},
+         ["process_id"]),
     spec("glob_files",
          "Find files by pattern, e.g. '**/*.py'. Newest first. Max 100 results.",
          {"pattern": {"type": "string"}}, ["pattern"]),

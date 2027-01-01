@@ -17,6 +17,8 @@
 #   still ask -- an allow rule can never silently allow them; then allow
 #   rules; then the built-in defaults below. An invalid settings file
 #   fails safe: everything asks until it is fixed.
+# - Background processes: starting is a run_bash call (same gate);
+#   listing/reading output is read-only; stopping asks by default.
 # - MCP tools (mcp__<server>__<tool>, see mcp.py) can do anything their
 #   server can, so they ask by default. A project allow rule naming the
 #   tool (or a glob like mcp__files__*) frees it explicitly, and "always"
@@ -28,7 +30,8 @@ import shlex
 from .. import project_settings
 from .paths import classify_path, project_root
 
-SAFE_TOOLS = {"read_file", "glob_files", "grep_search"}
+SAFE_TOOLS = {"read_file", "glob_files", "grep_search",
+              "background_list", "background_output"}
 FILE_TOOLS = {"read_file", "write_file", "edit_file"}
 INTERPRETERS = {"python", "python3", "py", "node", "deno", "bun", "ruby",
                 "perl", "php", "bash", "sh", "zsh", "fish", "powershell",
@@ -207,6 +210,12 @@ def classify(tool, args, allowlist, rules=None, settings_error=None):
         return Decision.ASK, f"{tool} {path}"
     if tool in ("glob_files", "grep_search"):
         return Decision.ALLOW, "read-only"  # search stays in root, skips secrets
+    if tool in ("background_list", "background_output"):
+        return Decision.ALLOW, "read-only"  # only reads captured output
+    if tool == "background_stop":
+        # Killing can take down a server the user relies on, so it asks;
+        # an allow rule (BackgroundStop) is the explicit way to free it.
+        return Decision.ASK, f"stop background process {args.get('process_id', '')}"
     if tool == "run_bash":
         if _allowlisted(tool, args, allowlist):
             return Decision.ALLOW, "allowlisted command"
