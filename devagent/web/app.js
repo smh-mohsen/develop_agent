@@ -14,6 +14,7 @@
     toggleRightSidebarBtn: $("toggleRightSidebarBtn"),
     toggleLeftSidebarBtn: $("toggleLeftSidebarBtn"),
     filesSidebar: $("filesSidebar"),
+    filesSidebarBadge: $("filesSidebarBadge"),
     versionText: $("versionText"),
     ctxTotal: $("ctxTotal"),
     ctxMax: $("ctxMax"),
@@ -135,6 +136,9 @@
     projectSettingsSaving: false,
     checkpointBusy: false,
     checkpoints: [],
+    seenCheckpointIds: null,
+    freshCheckpointIds: new Set(),
+    unseenCheckpointCount: 0,
     modeBusy: false,
     cwdSaving: false,
     noKeyToastShown: false,
@@ -307,18 +311,16 @@
         state.busy = false;
         if (ev.context) updateContext(ev.context);
         if (ev.allowlist) applyAllowlist(ev.allowlist);
-        if (ev.checkpoints) state.checkpoints = ev.checkpoints;
         touchActiveChat();
         updateComposer();
-        renderCheckpoints();
+        if (ev.checkpoints) setCheckpoints(ev.checkpoints, true);
         renderTyping();
         break;
       case "turn_error":
         clearStreamEl();
         state.busy = false;
         if (ev.context) updateContext(ev.context);
-        if (ev.checkpoints) state.checkpoints = ev.checkpoints;
-        renderCheckpoints();
+        if (ev.checkpoints) setCheckpoints(ev.checkpoints, true);
         touchActiveChat();
         updateComposer();
         renderTyping();
@@ -341,8 +343,7 @@
         renderProjectSettings(ev);
         break;
       case "checkpoints":
-        state.checkpoints = Array.isArray(ev.checkpoints) ? ev.checkpoints : [];
-        renderCheckpoints();
+        setCheckpoints(ev.checkpoints, true);
         break;
       case "mode":
         state.mode = ev.mode || "build";
@@ -371,7 +372,7 @@
     state.chats = Array.isArray(snap.chats) ? snap.chats : state.chats;
     state.activeChatId = snap.active_chat_id || state.activeChatId;
     state.allowlist = Array.isArray(snap.allowlist) ? snap.allowlist : [];
-    state.checkpoints = Array.isArray(snap.checkpoints) ? snap.checkpoints : [];
+    setCheckpoints(snap.checkpoints, false);
     state.busy = !!snap.busy;
     state.timeline = Array.isArray(snap.timeline) ? snap.timeline : [];
     state.pendingPermission = snap.pending_permission || null;
@@ -1208,6 +1209,67 @@
   // Checkpoints (per-chat file snapshots + rollback)
   // ------------------------------------------------------------------
 
+
+  function leftSidebarVisible() {
+    const narrow = window.matchMedia
+      && window.matchMedia("(max-width: 980px)").matches;
+    if (narrow) return !!(els.filesSidebar
+      && els.filesSidebar.classList.contains("open"));
+    return sidebarState.left;
+  }
+
+  function updateFilesBadge() {
+    if (!els.filesSidebarBadge) return;
+    const count = state.unseenCheckpointCount || 0;
+    els.filesSidebarBadge.hidden = count <= 0;
+    els.filesSidebarBadge.textContent = faNum(count);
+    if (els.toggleLeftSidebarBtn) {
+      els.toggleLeftSidebarBtn.classList.toggle("has-badge", count > 0);
+    }
+  }
+
+  function clearUnseenCheckpoints() {
+    state.unseenCheckpointCount = 0;
+    updateFilesBadge();
+    if (state.freshCheckpointIds.size) {
+      const fresh = state.freshCheckpointIds;
+      setTimeout(() => {
+        fresh.clear();
+        document.querySelectorAll(".checkpoint-item.is-new")
+          .forEach((node) => node.classList.remove("is-new"));
+      }, 1800);
+    }
+  }
+
+  // Single entry point for checkpoint lists: newest first, entry
+  // animation for records that just arrived, and an unseen-count badge
+  // on the collapsed left strip. `announce` is false for the initial
+  // load / chat switch / rollback, true for live turn updates.
+  function setCheckpoints(list, announce) {
+    const next = (Array.isArray(list) ? list.slice() : [])
+      .sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+    const ids = next.map((cp) => cp.id);
+    if (announce && state.seenCheckpointIds) {
+      const fresh = ids.filter((id) => !state.seenCheckpointIds.has(id));
+      if (fresh.length) {
+        fresh.forEach((id) => state.freshCheckpointIds.add(id));
+        if (!leftSidebarVisible()) {
+          state.unseenCheckpointCount += fresh.length;
+        } else {
+          clearUnseenCheckpoints();
+        }
+      }
+    }
+    if (!announce) {
+      state.freshCheckpointIds.clear();
+      state.unseenCheckpointCount = 0;
+    }
+    state.seenCheckpointIds = new Set(ids);
+    state.checkpoints = next;
+    updateFilesBadge();
+    renderCheckpoints();
+  }
+
   function renderCheckpoints() {
     if (!els.checkpointList) return;
     els.checkpointList.textContent = "";
@@ -1218,7 +1280,8 @@
       return;
     }
     checkpoints.forEach((cp) => {
-      const item = div("checkpoint-item");
+      const item = div("checkpoint-item"
+        + (state.freshCheckpointIds.has(cp.id) ? " is-new" : ""));
       item.setAttribute("role", "listitem");
       const when = cp.created_at
         ? new Date(cp.created_at * 1000).toLocaleString("fa-IR")
@@ -1268,8 +1331,7 @@
       const res = await fetch("/api/checkpoints", { headers: { Accept: "application/json" } });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || "خواندن فایل‌های تغییرکرده ناموفق بود.");
-      state.checkpoints = Array.isArray(data.checkpoints) ? data.checkpoints : [];
-      renderCheckpoints();
+      setCheckpoints(data.checkpoints, true);
       if (showToast) {
         toast(state.checkpoints.length
           ? `${faNum(state.checkpoints.length)} نوبت تغییر فایل در این گفتگو هست.`
@@ -1322,7 +1384,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || "بازگردانی ناموفق بود.");
-      if (data.checkpoints) state.checkpoints = data.checkpoints;
+      if (data.checkpoints) setCheckpoints(data.checkpoints, false);
       const report = data.report || {};
       const changed = (report.restored || []).length + (report.deleted || []).length;
       toast(changed
@@ -2759,7 +2821,7 @@
       els.toggleRightSidebarBtn.setAttribute("aria-expanded",
         sidebarState.right ? "true" : "false");
       els.toggleRightSidebarBtn.setAttribute("aria-label",
-        sidebarState.right ? "جمع‌کردن پنل گفتگوها" : "بازکردن پنل گفتگوها");
+        sidebarState.right ? "جمع‌کردن پنل تاریخچهٔ گفتگوها" : "بازکردن پنل تاریخچهٔ گفتگوها");
     }
     if (els.toggleLeftSidebarBtn) {
       els.toggleLeftSidebarBtn.setAttribute("aria-expanded",
@@ -2781,10 +2843,12 @@
       if (opening && panel) {
         panel.classList.add("open");
         els.sidebarScrim.hidden = false;
+        if (side === "left") clearUnseenCheckpoints();
       }
       return;
     }
     sidebarState[side] = !sidebarState[side];
+    if (side === "left" && sidebarState.left) clearUnseenCheckpoints();
     try {
       localStorage.setItem(SIDEBAR_STATE_KEY, JSON.stringify(sidebarState));
     } catch (_) { /* ignore */ }
@@ -2798,8 +2862,11 @@
       closeSidebar();
       if (els.filesSidebar) els.filesSidebar.classList.add("open");
       els.sidebarScrim.hidden = false;
+      clearUnseenCheckpoints();
     } else if (!sidebarState.left) {
       toggleSidebar("left");
+    } else {
+      clearUnseenCheckpoints();
     }
   }
 

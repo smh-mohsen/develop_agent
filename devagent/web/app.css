@@ -3399,12 +3399,6 @@ kbd {
   text-align: left;
   overflow-wrap: anywhere;
 }
-.checkpoint-note {
-  margin: 8px 0 0;
-  font-size: 0.66rem;
-  line-height: 1.8;
-  color: var(--forest-muted);
-}
 
 .checkpoint-label.is-clamped {
   display: -webkit-box;
@@ -3657,4 +3651,93 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
     transform: translateX(0);
     box-shadow: 24px 0 60px -20px rgba(0, 0, 0, 0.65);
   }
+}
+
+/* Vertical sidebar header strips replace the old toggle buttons. */
+.sidebar-strip {
+  position: relative;
+  z-index: 21;
+  flex: 0 0 40px;
+  width: 40px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 0;
+  border: 0;
+  cursor: pointer;
+  color: var(--forest-muted);
+  background:
+    radial-gradient(circle at 50% 0%, rgba(139, 123, 255, 0.16), transparent 42%),
+    var(--forest);
+  transition: color 0.18s ease, background 0.18s ease;
+}
+.sidebar-strip:hover { color: #f4f5ff; }
+.sidebar-strip-right { border-inline-end: 1px solid rgba(255, 255, 255, 0.08); }
+.sidebar-strip-left { border-inline-start: 1px solid rgba(255, 255, 255, 0.08); }
+.sidebar-strip-title {
+  writing-mode: vertical-rl;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.sidebar-strip-badge {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--accent, #6d5cff);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  box-shadow: 0 6px 16px -6px rgba(109, 92, 255, 0.9);
+  animation: strip-badge-pop 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.4);
+}
+.sidebar-strip-badge[hidden] { display: none; }
+@keyframes strip-badge-pop {
+  from { transform: scale(0.4); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+/* Changed-files list fills the left sidebar and scrolls internally. */
+.sidebar-left .side-scroll {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-top: 22px;
+}
+.sidebar-left .side-section {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sidebar-left .checkpoint-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  padding-bottom: 14px;
+}
+
+/* New changed-files record slides in at the top with a highlight. */
+.checkpoint-item.is-new {
+  animation: checkpoint-in 0.55s cubic-bezier(0.2, 0.8, 0.25, 1),
+    checkpoint-glow 1.8s ease-out;
+  border-color: rgba(139, 123, 255, 0.55);
+}
+@keyframes checkpoint-in {
+  from { opacity: 0; transform: translateY(-14px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes checkpoint-glow {
+  0% { background: rgba(139, 123, 255, 0.32); }
+  100% { background: rgba(255, 255, 255, 0.045); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .checkpoint-item.is-new, .sidebar-strip-badge { animation: none; }
 }
