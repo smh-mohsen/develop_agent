@@ -35,12 +35,55 @@
           <div class="chat-list" id="chatList" role="list" aria-label="فهرست گفتگوها"></div>
         </section>
 
-        <section class="side-section" aria-labelledby="sideContextTitle">
+        <section class="side-section" aria-labelledby="sideCheckpointsTitle">
           <div class="side-label-row">
-            <h2 class="side-label" id="sideContextTitle">بودجهٔ زمینه</h2>
-            <span class="status-pill" id="ctxStatus" data-state="ok">پایدار</span>
+            <h2 class="side-label" id="sideCheckpointsTitle">نقطه‌های بازگشت</h2>
+            <button class="mini-add-btn" id="refreshCheckpointsBtn" type="button" aria-label="به‌روزرسانی نقطه‌های بازگشت" title="به‌روزرسانی">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>
+            </button>
           </div>
-          <div class="context-card">
+          <div class="checkpoint-list" id="checkpointList" role="list" aria-label="فهرست نقطه‌های بازگشت"></div>
+          <p class="checkpoint-note">پیش از اولین نوشتن/ویرایش هر نوبت، از فایل‌های درگیر نسخهٔ پشتیبان گرفته می‌شود. تغییرات شل (<code dir="ltr">run_bash</code>) ثبت نمی‌شوند و با بازگشت برنمی‌گردند.</p>
+        </section>
+
+      </div>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-new" id="newChatBtn" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          گفتگوی جدید
+        </button>
+      </div>
+    </aside>
+
+    <div class="sidebar-scrim" id="sidebarScrim" hidden></div>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="نمایش پنل پروژه" aria-controls="sidebar" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+        </button>
+        <div class="topbar-title">
+          <span class="topbar-project" id="topProjectName">devagent</span>
+          <span class="topbar-sep" aria-hidden="true">/</span>
+          <span class="topbar-model" id="topModelName" dir="ltr">—</span>
+        </div>
+        <div class="topbar-actions">
+          <div class="ctx-widget" id="ctxWidget">
+            <button class="ctx-bar-btn" id="ctxBarBtn" type="button" aria-label="بودجهٔ زمینه" aria-haspopup="true">
+              <span class="ctx-bar-label">زمینه</span>
+              <span class="ctx-bar-track" aria-hidden="true">
+                <span class="meter-seg meter-system" id="ctxBarSystem"></span>
+                <span class="meter-seg meter-conversation" id="ctxBarConversation"></span>
+              </span>
+              <span class="ctx-bar-percent" id="ctxBarPercent">۰٪</span>
+            </button>
+            <div class="ctx-popover" id="ctxPopover" role="group" aria-label="جزئیات بودجهٔ زمینه">
+              <div class="side-label-row">
+                <h2 class="side-label" id="sideContextTitle">بودجهٔ زمینه</h2>
+                <span class="status-pill" id="ctxStatus" data-state="ok">پایدار</span>
+              </div>
+<div class="context-card">
             <div class="context-top">
               <span class="context-total">
                 <b id="ctxTotal">۰</b>
@@ -76,42 +119,8 @@
               </button>
             </div>
           </div>
-        </section>
-
-        <section class="side-section" aria-labelledby="sideCheckpointsTitle">
-          <div class="side-label-row">
-            <h2 class="side-label" id="sideCheckpointsTitle">نقطه‌های بازگشت</h2>
-            <button class="mini-add-btn" id="refreshCheckpointsBtn" type="button" aria-label="به‌روزرسانی نقطه‌های بازگشت" title="به‌روزرسانی">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>
-            </button>
+            </div>
           </div>
-          <div class="checkpoint-list" id="checkpointList" role="list" aria-label="فهرست نقطه‌های بازگشت"></div>
-          <p class="checkpoint-note">پیش از اولین نوشتن/ویرایش هر نوبت، از فایل‌های درگیر نسخهٔ پشتیبان گرفته می‌شود. تغییرات شل (<code dir="ltr">run_bash</code>) ثبت نمی‌شوند و با بازگشت برنمی‌گردند.</p>
-        </section>
-
-      </div>
-
-      <div class="sidebar-footer">
-        <button class="btn btn-new" id="newChatBtn" type="button">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-          گفتگوی جدید
-        </button>
-      </div>
-    </aside>
-
-    <div class="sidebar-scrim" id="sidebarScrim" hidden></div>
-
-    <main class="main">
-      <header class="topbar">
-        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="نمایش پنل پروژه" aria-controls="sidebar" aria-expanded="false">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
-        </button>
-        <div class="topbar-title">
-          <span class="topbar-project" id="topProjectName">devagent</span>
-          <span class="topbar-sep" aria-hidden="true">/</span>
-          <span class="topbar-model" id="topModelName" dir="ltr">—</span>
-        </div>
-        <div class="topbar-actions">
           <span class="conn-badge" id="connBadge" data-state="connecting" title="وضعیت اتصال به سرور محلی">
             <i class="conn-dot" aria-hidden="true"></i>
             <span id="connText">در حال اتصال</span>
@@ -174,7 +183,7 @@
                 </div>
               </div>
 
-              <button class="send-btn stop-btn" id="stopBtn" type="button" aria-label="توقف" title="توقف نوبت جاری" hidden>■</button>
+              <button class="send-btn stop-btn" id="stopBtn" type="button" aria-label="توقف" title="توقف نوبت جاری" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
               <button class="send-btn" id="sendBtn" type="submit" aria-label="ارسال پیام" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
               </button>
@@ -337,9 +346,25 @@
         <div class="cwd-current">پوشهٔ فعلی: <code id="cwdCurrent" dir="ltr">—</code></div>
         <label class="field">
           <span>مسیر پوشهٔ جدید</span>
-          <input id="cwdInput" name="cwd" type="text" dir="ltr" required placeholder="D:\project\my-app" autocomplete="off" spellcheck="false">
-          <small>مسیر کامل پوشه را وارد کنید؛ مسیرهای نسبی نسبت به پوشهٔ فعلی باز می‌شوند.</small>
+          <span class="cwd-input-row">
+            <input id="cwdInput" name="cwd" type="text" dir="ltr" required placeholder="/home/user/project" autocomplete="off" spellcheck="false">
+            <button class="btn btn-ghost cwd-browse-btn" id="cwdBrowseBtn" type="button" aria-label="انتخاب پوشه از فهرست" title="انتخاب پوشه">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
+              انتخاب
+            </button>
+          </span>
+          <small>مسیر را دستی وارد کنید یا با دکمهٔ انتخاب از پوشه‌های همین دستگاه برگزینید؛ مسیرهای نسبی نسبت به پوشهٔ فعلی باز می‌شوند.</small>
         </label>
+        <div class="dir-browser" id="dirBrowser" hidden>
+          <div class="dir-browser-head">
+            <button class="btn btn-ghost btn-sm" id="dirUpBtn" type="button">پوشهٔ بالاتر</button>
+            <code class="dir-browser-path" id="dirBrowserPath" dir="ltr">—</code>
+          </div>
+          <div class="dir-list" id="dirList" role="listbox" aria-label="پوشه‌ها"></div>
+          <div class="dir-browser-foot">
+            <button class="btn btn-soft btn-sm" id="dirSelectBtn" type="button">انتخاب همین پوشه</button>
+          </div>
+        </div>
         <div class="settings-error" id="cwdError" role="alert" hidden></div>
       </div>
       <div class="settings-actions">

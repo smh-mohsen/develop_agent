@@ -1129,3 +1129,70 @@ def test_web_ui_contains_chat_list_settings_and_fixed_markdown_regex():
     assert ".slash-menu" in css
     assert ".composer-footer" in css
     assert ".combo-menu" in css
+
+
+def test_directories_endpoint_lists_only_directories(tmp_path, monkeypatch):
+    (tmp_path / "alpha").mkdir()
+    (tmp_path / "beta").mkdir()
+    (tmp_path / "notes.txt").write_text("secret", encoding="utf-8")
+    with _running_server(tmp_path, monkeypatch, prefetch=False) as (server, _):
+        status, _, body = _request(server, "GET", "/api/directories")
+        assert status == 200
+        data = json.loads(body)
+        assert data["path"] == str(tmp_path)
+        assert data["parent"] == str(tmp_path.parent)
+        names = [d["name"] for d in data["directories"]]
+        assert "alpha" in names and "beta" in names
+        assert "notes.txt" not in names
+        assert all(d["path"].startswith(str(tmp_path))
+                   for d in data["directories"])
+
+        status, _, body = _request(
+            server, "GET",
+            "/api/directories?path=" + str(tmp_path / "alpha"))
+        assert status == 200
+        assert json.loads(body)["directories"] == []
+
+        status, _, body = _request(
+            server, "GET",
+            "/api/directories?path=" + str(tmp_path / "missing"))
+        assert status == 400
+        assert json.loads(body)["error"] == "bad_path"
+
+        status, _, body = _request(
+            server, "GET",
+            "/api/directories?path=" + str(tmp_path / "notes.txt"))
+        assert status == 400
+        assert json.loads(body)["error"] == "bad_path"
+
+
+def test_directories_endpoint_requires_token(tmp_path, monkeypatch):
+    with _running_server(tmp_path, monkeypatch, prefetch=False) as (server, _):
+        status, _, _ = _request(server, "GET", "/api/directories",
+                                headers={"X-Devagent-Token": "wrong"})
+        assert status == 401
+
+
+def test_web_ui_header_budget_and_directory_browser_markup():
+    root = Path(webui.STATIC_ROOT)
+    html = (root / "index.html").read_text(encoding="utf-8")
+    js = (root / "app.js").read_text(encoding="utf-8")
+    css = (root / "app.css").read_text(encoding="utf-8")
+    # Budget lives in the header bar with a hover popover, not the sidebar.
+    assert 'id="ctxWidget"' in html
+    assert 'id="ctxBarPercent"' in html
+    assert 'id="ctxPopover"' in html
+    assert html.index('id="ctxWidget"') > html.index('class="topbar"')
+    assert 'id="compactBtn"' in html
+    assert 'id="refreshContextBtn"' in html
+    assert ".ctx-widget:hover .ctx-popover" in css
+    # Directory browser in the folder dialog.
+    assert 'id="cwdBrowseBtn"' in html
+    assert 'id="dirBrowser"' in html
+    assert "/api/directories" in js
+    # Stop button sits in the composer action row next to send.
+    assert html.index('id="stopBtn"') < html.index('id="sendBtn"')
+    assert ".composer-bar:has(.stop-btn:not([hidden]))" in css
+    # Own messages start side, model messages end side (RTL swap).
+    assert ".msg-user {\n  align-self: flex-start;" in css
+    assert ".msg-assistant {\n  align-self: flex-end;" in css
