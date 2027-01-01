@@ -228,8 +228,10 @@ def test_tool_call_arguments_counted():
 
 def test_calibration_from_usage():
     budget.calibrate(1000, 2000)
+    # Gentle calibration: one report moves the factor only slightly,
+    # so displayed segment numbers do not visibly shrink between turns.
     assert budget.count_messages(
-        [{"role": "user", "content": "x" * 400}]) == 150
+        [{"role": "user", "content": "x" * 400}]) == 106
 
 
 def test_overflow_compacts_and_retries_once(tmp_path, monkeypatch):
