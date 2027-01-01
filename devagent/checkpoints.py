@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 import uuid
 
@@ -315,6 +316,7 @@ class CheckpointManager:
         self.label = str(label or "").strip()[:8000]
         self.checkpoint = None  # created lazily on the first mutation
         self._seen = set()
+        self._lock = threading.Lock()  # parallel subagents share this
 
     @property
     def checkpoint_id(self):
@@ -329,6 +331,10 @@ class CheckpointManager:
         """
         if not path:
             return False
+        with self._lock:
+            return self._snapshot_before_locked(path)
+
+    def _snapshot_before_locked(self, path):
         absolute = resolve(path)
         if absolute in self._seen:
             return False
