@@ -28,40 +28,24 @@
         <section class="side-section chats-section" aria-labelledby="sideChatsTitle">
           <div class="side-label-row">
             <h2 class="side-label" id="sideChatsTitle">گفتگوها</h2>
-            <button class="mini-add-btn" id="newChatMiniBtn" type="button" aria-label="گفتگوی جدید" title="گفتگوی جدید">
+            <button class="new-chat-btn" id="newChatBtn" type="button">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              گفتگوی جدید
             </button>
           </div>
           <div class="chat-list" id="chatList" role="list" aria-label="فهرست گفتگوها"></div>
         </section>
 
-        <section class="side-section" aria-labelledby="sideCheckpointsTitle">
-          <div class="side-label-row">
-            <h2 class="side-label" id="sideCheckpointsTitle">نقطه‌های بازگشت</h2>
-            <button class="mini-add-btn" id="refreshCheckpointsBtn" type="button" aria-label="به‌روزرسانی نقطه‌های بازگشت" title="به‌روزرسانی">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>
-            </button>
-          </div>
-          <div class="checkpoint-list" id="checkpointList" role="list" aria-label="فهرست نقطه‌های بازگشت"></div>
-          <p class="checkpoint-note">پیش از اولین نوشتن/ویرایش هر نوبت، از فایل‌های درگیر نسخهٔ پشتیبان گرفته می‌شود. تغییرات شل (<code dir="ltr">run_bash</code>) ثبت نمی‌شوند و با بازگشت برنمی‌گردند.</p>
-        </section>
-
       </div>
 
-      <div class="sidebar-footer">
-        <button class="btn btn-new" id="newChatBtn" type="button">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-          گفتگوی جدید
-        </button>
-      </div>
     </aside>
 
     <div class="sidebar-scrim" id="sidebarScrim" hidden></div>
 
     <main class="main">
       <header class="topbar">
-        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="نمایش پنل پروژه" aria-controls="sidebar" aria-expanded="false">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+        <button class="icon-btn sidebar-toggle-btn" id="toggleRightSidebarBtn" type="button" aria-label="جمع‌کردن پنل گفتگوها" aria-controls="sidebar" aria-expanded="true" title="پنل گفتگوها">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
         </button>
         <div class="topbar-title">
           <span class="topbar-project" id="topProjectName">devagent</span>
@@ -133,6 +117,9 @@
             <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
             <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.2 8.2 0 0 1 9.5 4a8.2 8.2 0 1 0 10.5 10.5Z"/></svg>
           </button>
+          <button class="icon-btn sidebar-toggle-btn" id="toggleLeftSidebarBtn" type="button" aria-label="جمع‌کردن پنل فایل‌های تغییرکرده" aria-controls="filesSidebar" aria-expanded="true" title="پنل فایل‌های تغییرکرده">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          </button>
         </div>
       </header>
 
@@ -198,6 +185,23 @@
         </div>
       </footer>
     </main>
+
+    <aside class="sidebar sidebar-left" id="filesSidebar" aria-label="پنل فایل‌های تغییرکرده">
+      <div class="side-scroll">
+        <section class="side-section" aria-labelledby="sideCheckpointsTitle">
+          <div class="side-label-row">
+            <h2 class="side-label" id="sideCheckpointsTitle">فایل‌های تغییرکرده</h2>
+            <button class="mini-add-btn" id="refreshCheckpointsBtn" type="button" aria-label="به‌روزرسانی فایل‌های تغییرکرده" title="به‌روزرسانی">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>
+            </button>
+          </div>
+          <div class="checkpoint-list" id="checkpointList" role="list" aria-label="فهرست فایل‌های تغییرکرده"></div>
+          <p class="checkpoint-note">فایل‌هایی که ایجنت در هر نوبت تغییر داده اینجا می‌آیند. پیش از اولین ویرایش هر فایل نسخهٔ قبلی‌اش نگه داشته می‌شود تا با «بازگردانی» به حالت قبل برگردد. تغییرات شل (<code dir="ltr">run_bash</code>) ثبت نمی‌شوند و برنمی‌گردند.</p>
+        </section>
+
+      </div>
+    </aside>
+
   </div>
 
   <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
@@ -223,7 +227,7 @@
             <li><code>/new</code><span>شروع یک گفتگوی تازه</span></li>
             <li><code>/clear</code><span>پاک‌کردن گفتگوی فعال</span></li>
             <li><code>/settings</code><span>ارائه‌دهنده‌ها، قوانین مجوز، قلاب‌ها و سرورهای MCP</span></li>
-            <li><code>/checkpoints</code><span>نمایش نقطه‌های بازگشت این گفتگو در پنل کناری</span></li>
+            <li><code>/checkpoints</code><span>نمایش فایل‌های تغییرکردهٔ این گفتگو در پنل سمت چپ</span></li>
             <li><code>/help</code><span>بازکردن همین راهنما</span></li>
             <li><code>/exit</code><span>راهنمای بستن Web UI</span></li>
           </ul>
@@ -249,7 +253,7 @@
   </dialog>
 
   <button class="settings-gear-btn" id="settingsGearBtn" type="button" aria-label="تنظیمات" title="تنظیمات">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
   </button>
 
   <dialog class="settings-dialog settings-dialog-wide" id="settingsDialog" aria-labelledby="settingsTitle">
