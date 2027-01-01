@@ -90,6 +90,13 @@ TOOL_SPECS = [
           "timeout_s": {"type": "integer",
                         "description": "default 600, max 1800"}},
          ["task", "subagent_type"]),
+    spec("remember",
+         "Save one durable fact to project memory (.devagent/memory.md); "
+         "it is loaded into future sessions. Use when the user asks you "
+         "to remember something, or for a stable preference/fact about "
+         "the project that will matter later. One short factual sentence; "
+         "never secrets, credentials, or transient task state.",
+         {"note": {"type": "string"}}, ["note"]),
     spec("grep_search",
          "Search file contents with a regex. Returns matching lines with "
          "file:line refs. Use this instead of running grep in run_bash.",

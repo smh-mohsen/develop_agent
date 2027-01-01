@@ -32,6 +32,7 @@ from .tools.background import (background_list, background_output,
                                background_stop)
 from .tools.shell import run_bash
 from .tools.web import web_fetch, web_search, WebError
+from .context.memory import append_note, find_repo_root, memory_path
 from .tools.specs import TOOL_SPECS
 
 MAX_STEPS = 40
@@ -72,6 +73,7 @@ TOOLS = {  # name -> python function
     "background_output": background_output,
     "background_stop": background_stop,
     "web_fetch": web_fetch, "web_search": web_search,
+    "remember": append_note,
 }
 
 
@@ -520,9 +522,13 @@ def dispatch(call, ask_user, on_event=None, mode="build",
                  output=block_reason)
             emit("tool_result", call_id=call.id, content=content)
             return content
-    if checkpoint_manager is not None and name in ("write_file", "edit_file"):
+    if checkpoint_manager is not None and name in ("write_file", "edit_file",
+                                                   "remember"):
         # Snapshot before the first mutation of this file in the turn.
-        if checkpoint_manager.snapshot_before(args.get("path", "")):
+        target = (memory_path(find_repo_root(project_dir))
+                  if name == "remember"
+                  else args.get("path", ""))
+        if checkpoint_manager.snapshot_before(target):
             emit("checkpoint", checkpoint=checkpoint_manager.summary())
     try:
         if name == "task":

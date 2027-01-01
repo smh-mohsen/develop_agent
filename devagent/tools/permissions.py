@@ -28,6 +28,9 @@
 #   pass through this same gate, so prompting for the delegation too
 #   would double-ask. A project rule (Task / Task(explore)) can still
 #   ask or deny it.
+# - Memory (remember) writes .devagent/memory.md, so it asks like a
+#   write; "always" remembers it for the session. A rule
+#   (Remember / Remember(<glob>)) can allow/ask/deny it.
 # - MCP tools (mcp__<server>__<tool>, see mcp.py) can do anything their
 #   server can, so they ask by default. A project allow rule naming the
 #   tool (or a glob like mcp__files__*) frees it explicitly, and "always"
@@ -86,6 +89,8 @@ def always_key(tool, args):
         return f"web_fetch:host:{host}" if host else None
     if tool == "web_search":
         return "web_search"
+    if tool == "remember":
+        return "remember:project"
     if tool in FILE_TOOLS:
         path = args.get("path", "")
         if not path or tool == "read_file":
@@ -236,6 +241,10 @@ def classify(tool, args, allowlist, rules=None, settings_error=None):
                               "(network request leaves this machine)")
     if tool == "task":
         return Decision.ALLOW, "delegate to subagent (its tools still ask)"
+    if tool == "remember":
+        if _allowlisted(tool, args, allowlist):
+            return Decision.ALLOW, "allowlisted memory write (this session)"
+        return Decision.ASK, f"remember in .devagent/memory.md: {args.get('note', '')}"
     if tool == "background_stop":
         # Killing can take down a server the user relies on, so it asks;
         # an allow rule (BackgroundStop) is the explicit way to free it.
