@@ -3680,24 +3680,27 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
   width: 36px;
   align-self: flex-start;
   margin-top: 96px;
-  margin-inline: 4px;
+  margin-inline: 0;
+  margin-left: -1px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
   padding: 16px 0;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
+  border-left: 0;
+  /* Folder tab: flat side against the panel, rounded bulge outward. */
+  border-radius: 0 24px 24px 0;
   cursor: pointer;
   color: var(--forest-muted);
   background:
-    radial-gradient(circle at 50% 0%, rgba(139, 123, 255, 0.22), transparent 55%),
+    radial-gradient(circle at 100% 50%, rgba(139, 123, 255, 0.22), transparent 70%),
     var(--surface-2);
-  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+  box-shadow: 8px 10px 24px -14px rgba(0, 0, 0, 0.7);
   transition: color 0.18s ease, background 0.18s ease, transform 0.18s ease;
 }
 .sidebar-strip:hover { color: #f4f5ff; }
-.sidebar-strip-right { margin-inline-start: 6px; }
+.sidebar-strip-right { margin-inline-start: 0; }
 
 .sidebar-strip-title {
   writing-mode: vertical-rl;
@@ -3837,10 +3840,11 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
   flex: 0 0 auto;
   align-self: flex-start;
   margin-top: 96px;
-  margin-inline-end: 6px;
+  margin-inline-end: 0;
+  margin-right: -1px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
 }
 .left-edge-tab {
   width: 36px;
@@ -3850,18 +3854,23 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
   gap: 10px;
   padding: 16px 0;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
+  border-right: 0;
+  /* Folder tab: flat side against the panel, rounded bulge outward;
+     stacked tabs share one border, like the drawing. */
+  border-radius: 24px 0 0 24px;
+  margin-top: -1px;
   cursor: pointer;
   color: var(--forest-muted);
   background:
-    radial-gradient(circle at 50% 0%, rgba(139, 123, 255, 0.22), transparent 55%),
+    radial-gradient(circle at 0% 50%, rgba(139, 123, 255, 0.22), transparent 70%),
     var(--surface-2);
-  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+  box-shadow: -8px 10px 24px -14px rgba(0, 0, 0, 0.7);
   font: inherit;
   transition: color 0.18s ease, background 0.18s ease, border-color 0.18s ease;
 }
+.left-edge-tab:first-child { margin-top: 0; }
 .left-edge-tab:hover { color: #f4f5ff; }
-.left-edge-tab.is-active {
+body:not(.sidebar-left-collapsed) .left-edge-tab.is-active {
   color: #fff;
   border-color: rgba(139, 123, 255, 0.65);
   background:

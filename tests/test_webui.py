@@ -1412,6 +1412,15 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     assert 'id="leftPanelFiles"' in html and 'id="leftPanelBackground"' in html
     assert 'id="filesTabBadge"' in html and 'id="backgroundTabBadge"' in html
     assert ".left-edge-tabs" in css and ".left-edge-tab.is-active" in css
+    # Regression: BOTH edge tabs open the sidebar (files tab only
+    # selected before); one shared click handler, no bg-only toggle.
+    assert "handleLeftTabClick" in js
+    assert "handleLeftTabClick(btn.dataset.leftTab)" in js
+    assert "els.leftTabBackground.addEventListener" not in js
+    # Folder-tab shape on both edges: flat against panel, rounded
+    # bulge outward, stacked sharing a border (no gap/floating pill).
+    assert "border-radius: 24px 0 0 24px" in css
+    assert "border-radius: 0 24px 24px 0" in css
     assert "flex-direction: column" in css
     assert "border-radius: 999px" in css
     assert "selectLeftTab" in js and "leftTab" in js
@@ -1423,8 +1432,8 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     assert "rolled_back_at" in js and "checkpoint-rolled-back" in js
     assert "بازگردانی شد" in js and ".checkpoint-item.is-rolled-back" in css
     assert "rollbackBtn.disabled = state.busy" in js
-    # Strips are rounded pill tabs, not full-height bars.
-    assert "border-radius: 999px" in css and "align-self: flex-start" in css
+    # Strips are protruding folder tabs, not full-height bars.
+    assert "align-self: flex-start" in css
     # Chat notes stay RTL with latin ids/paths isolated in <bdi>.
     assert "bidiText" in js and "bidi-isolate" in js
     assert ".note-text" in css and "unicode-bidi: isolate" in css
