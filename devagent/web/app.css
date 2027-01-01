@@ -3961,3 +3961,11 @@ body:not(.sidebar-left-collapsed) .left-edge-tab.is-active {
 .prompt-template-list { display: grid; gap: 10px; margin-bottom: 10px; }
 .prompt-template-row { display: grid; gap: 6px; padding: 10px;
   border: 1px solid var(--line); border-radius: 10px; }
+
+/* Skills */
+.skill-row-head { display: flex; gap: 6px; align-items: center; }
+.skill-row-head .skill-name { flex: 1; direction: ltr; }
+.skill-row select { padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface); color: inherit; font: inherit; }
+.skill-shadowed { font-size: 0.76rem; color: var(--ink-soft); }
+.skill-row-actions { display: flex; gap: 6px; }

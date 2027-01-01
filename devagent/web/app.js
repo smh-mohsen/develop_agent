@@ -151,6 +151,9 @@
     addPromptTemplateBtn: $("addPromptTemplateBtn"),
     savePromptTemplatesBtn: $("savePromptTemplatesBtn"),
     promptTemplatesError: $("promptTemplatesError"),
+    skillList: $("skillList"),
+    addSkillBtn: $("addSkillBtn"),
+    skillsError: $("skillsError"),
 
   };
 
@@ -988,6 +991,7 @@
     loadProjectSettings();
     loadMemory();
     loadPromptTemplates();
+    loadSkills();
     if (typeof els.settingsDialog.showModal === "function") {
       if (!els.settingsDialog.open) els.settingsDialog.showModal();
     } else {
@@ -1384,6 +1388,127 @@
     }
   }
 
+
+  // ------------------------------------------------------------------
+  // Skills section (.devagent/skills + ~/.devagent/skills)
+
+  function showSkillsError(message) {
+    if (!els.skillsError) return;
+    els.skillsError.hidden = !message;
+    els.skillsError.textContent = message || "";
+  }
+
+  async function skillRequest(payload) {
+    const res = await fetch("/api/skills", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || "ذخیرهٔ مهارت ناموفق بود.");
+    renderSkills(data);
+  }
+
+  function addSkillRow(skill) {
+    if (!els.skillList) return;
+    const row = div("prompt-template-row skill-row");
+    row.dataset.originalName = (skill && skill.name) || "";
+    row.dataset.originalScope = (skill && skill.scope) || "";
+    const head = div("skill-row-head");
+    const name = document.createElement("input");
+    name.type = "text";
+    name.className = "skill-name";
+    name.dir = "ltr";
+    name.maxLength = 64;
+    name.placeholder = "skill-name";
+    name.value = (skill && skill.name) || "";
+    const scope = document.createElement("select");
+    scope.className = "skill-scope";
+    [["project", "پروژه"], ["user", "شخصی"]].forEach(([value, label]) => {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = label;
+      scope.appendChild(opt);
+    });
+    scope.value = (skill && skill.scope) || "project";
+    head.append(name, scope);
+    if (skill && skill.effective === false) {
+      head.append(span("skill-shadowed", "مهارت پروژه هم‌نام مقدم است"));
+    }
+    const desc = document.createElement("input");
+    desc.type = "text";
+    desc.className = "skill-description";
+    desc.maxLength = 500;
+    desc.placeholder = "توضیح: این مهارت کی به کار می‌آید؟";
+    desc.value = (skill && skill.description) || "";
+    const body = document.createElement("textarea");
+    body.className = "skill-body";
+    body.rows = 6;
+    body.placeholder = "دستورالعمل کامل مهارت";
+    body.value = (skill && skill.body) || "";
+    const actions = div("skill-row-actions");
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "btn btn-settings-save btn-sm";
+    save.textContent = "ذخیرهٔ مهارت";
+    save.addEventListener("click", async () => {
+      showSkillsError("");
+      try {
+        await skillRequest({
+          action: "save", scope: scope.value, name: name.value.trim(),
+          description: desc.value.trim(), body: body.value,
+          original_name: row.dataset.originalName || null,
+          original_scope: row.dataset.originalScope || null,
+        });
+        toast("مهارت ذخیره شد.", "good");
+      } catch (err) {
+        showSkillsError(err.message || "ذخیرهٔ مهارت ناموفق بود.");
+      }
+    });
+    actions.append(save);
+    if (skill) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn btn-ghost btn-sm";
+      del.textContent = "حذف";
+      del.addEventListener("click", async () => {
+        showSkillsError("");
+        try {
+          await skillRequest({ action: "delete", scope: skill.scope,
+                               name: skill.name });
+          toast("مهارت حذف شد.", "good");
+        } catch (err) {
+          showSkillsError(err.message || "حذف مهارت ناموفق بود.");
+        }
+      });
+      actions.append(del);
+    }
+    row.append(head, desc, body, actions);
+    els.skillList.append(row);
+  }
+
+  function renderSkills(data) {
+    if (els.skillList) {
+      els.skillList.textContent = "";
+      ((data && data.skills) || []).forEach(addSkillRow);
+    }
+    const errors = (data && data.errors) || [];
+    showSkillsError(errors.length
+      ? errors.map((e) => `${e.scope}/${e.folder}: ${e.error}`).join("؛ ")
+      : "");
+  }
+
+  async function loadSkills() {
+    try {
+      const res = await fetch("/api/skills",
+        { headers: { Accept: "application/json" } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "خواندن مهارت‌ها ناموفق بود.");
+      renderSkills(data);
+    } catch (err) {
+      showSkillsError(err.message || "خواندن مهارت‌ها ناموفق بود.");
+    }
+  }
 
   // ------------------------------------------------------------------
   // Prompt templates (built-in + user templates in shared settings)
@@ -3111,6 +3236,7 @@
     web_search: "جست‌وجو در وب",
     task: "زیرایجنت",
     remember: "به خاطر بسپار",
+    skill: "خواندن مهارت",
   };
 
   const STATUS_LABELS = {
@@ -3142,6 +3268,8 @@
         return String(a.task ?? "").slice(0, 120);
       case "remember":
         return String(a.note ?? "");
+      case "skill":
+        return String(a.name ?? "");
       case "glob_files":
         return String(a.pattern ?? "");
       case "grep_search":
@@ -3755,6 +3883,7 @@
     if (els.promptFillForm) els.promptFillForm.addEventListener("submit", submitPromptFill);
     if (els.addPromptTemplateBtn) els.addPromptTemplateBtn.addEventListener("click", () => addCustomPromptRow(null));
     if (els.savePromptTemplatesBtn) els.savePromptTemplatesBtn.addEventListener("click", savePromptTemplates);
+    if (els.addSkillBtn) els.addSkillBtn.addEventListener("click", () => addSkillRow(null));
     document.querySelectorAll(".save-project-settings-btn").forEach((btn) => {
       btn.addEventListener("click", saveProjectSettings);
     });

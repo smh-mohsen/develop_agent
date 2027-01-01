@@ -7,7 +7,8 @@ import sys
 import time
 import uuid
 
-from . import __version__, images as images_mod, llm, prompt_templates, webstore
+from . import (__version__, images as images_mod, llm, prompt_templates,
+               skills as skills_mod, webstore)
 from .mcp import McpManager
 from .tools.background import MANAGER as BG_MANAGER
 from .checkpoints import CheckpointManager, CheckpointStore
@@ -38,6 +39,7 @@ HELP = """Commands:
   /bg output ID  show a background process's recent output
   /bg stop ID    stop a background process
   /memory    show instruction files and memory notes
+  /skills    list skills (project .devagent/skills, user ~/.devagent/skills)
   /prompts   list prompt templates; /prompts ID fills one into the next line
   /image PATH  attach an image (png/jpg/webp/gif) to the next message;
                /image lists pending, /image clear drops them
@@ -576,6 +578,18 @@ def main(argv=None):
                     print(f"  - {note}")
             else:
                 print("  (none)")
+            continue
+        if text == "/skills":
+            status = skills_mod.skills_status(os.getcwd())
+            if status["skills"]:
+                for s in status["skills"]:
+                    mark = "" if s["effective"] else "  (shadowed by project skill)"
+                    print(f"  {s['name']}  [{s['scope']}]  {s['description']}{mark}")
+            else:
+                print("no skills — add one in the web settings, or create "
+                      ".devagent/skills/<name>/SKILL.md")
+            for e in status["errors"]:
+                print(f"  ! {e['scope']} skill folder {e['folder']}: {e['error']}")
             continue
         if text == "/prompts" or text.startswith("/prompts "):
             selector = text[len("/prompts"):].strip()

@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import (__version__, images as images_mod, llm, project_settings,
-               prompt_templates, webstore)
+               prompt_templates, skills as skills_mod, webstore)
 from .checkpoints import CheckpointManager, CheckpointStore
 from .mcp import McpManager
 from .agent import (ALLOWLIST, AgentStopped, VisionNotSupported,
@@ -715,6 +715,33 @@ class AgentSession:
             root = memory_mod.find_repo_root(self.cwd)
             memory_mod.write_notes(root, notes)
             return memory_mod.memory_status(self.cwd)
+
+    def skills_info(self):
+        with self.lock:
+            return skills_mod.skills_status(self.cwd)
+
+    def update_skill(self, data):
+        """Create/edit/delete one skill from the settings page."""
+        with self.lock:
+            if self.closed:
+                raise SessionBusy("سرور در حال بسته‌شدن است.")
+            if self.busy:
+                raise SessionBusy("ایجنت هنوز در حال کار است؛ چند لحظه صبر کنید.")
+            if not isinstance(data, dict):
+                raise ValueError("درخواست مهارت معتبر نیست.")
+            action = data.get("action")
+            if action == "save":
+                skills_mod.save_skill(
+                    data.get("scope"), data.get("name"),
+                    data.get("description"), data.get("body"), self.cwd,
+                    original_name=data.get("original_name"),
+                    original_scope=data.get("original_scope"))
+            elif action == "delete":
+                skills_mod.delete_skill(data.get("scope"),
+                                        data.get("name"), self.cwd)
+            else:
+                raise ValueError("action must be 'save' or 'delete'")
+            return skills_mod.skills_status(self.cwd)
 
     def prompt_templates_info(self):
         with self.lock:
@@ -1642,6 +1669,9 @@ class WebHandler(BaseHTTPRequestHandler):
         if path == "/api/prompt-templates":
             self._send_json(200, session.prompt_templates_info())
             return
+        if path == "/api/skills":
+            self._send_json(200, session.skills_info())
+            return
         if path == "/api/checkpoints":
             self._send_json(200, session.list_checkpoints())
             return
@@ -1943,6 +1973,20 @@ class WebHandler(BaseHTTPRequestHandler):
             except OSError as e:
                 self._send_error_json(
                     500, "save_failed", f"ذخیرهٔ قالب‌ها ممکن نشد: {e}")
+            else:
+                self._send_json(200, {"ok": True, **result})
+            return
+
+        if path == "/api/skills":
+            try:
+                result = session.update_skill(data)
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ValueError as e:
+                self._send_error_json(400, "bad_skill", str(e))
+            except OSError as e:
+                self._send_error_json(
+                    500, "save_failed", f"ذخیرهٔ مهارت ممکن نشد: {e}")
             else:
                 self._send_json(200, {"ok": True, **result})
             return
