@@ -1397,6 +1397,15 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     assert "sidebar-right-collapsed" in js and "sidebar-left-collapsed" in js
     assert "body.sidebar-right-collapsed #sidebar" in css
     assert "body.sidebar-left-collapsed #filesSidebar" in css
+    # Open/close animates (width transition, tabs travel as flex
+    # siblings) instead of snapping with display:none; the persisted
+    # state applies unanimated on first paint.
+    assert "transition: flex-basis" in css
+    assert "flex-basis: 0" in css
+    assert "sidebars-ready" in css and "sidebars-ready" in js
+    # No full-height scrollbar strip beside the tabs.
+    assert "scrollbar-width: none" in css
+    assert ".chat::-webkit-scrollbar { display: none; }" in css
     assert ".sidebar-left" in css
     # No explanatory paragraph under the changed-files list; the list
     # fills the sidebar height and scrolls internally.
