@@ -3110,13 +3110,16 @@
       els.toggleRightSidebarBtn.setAttribute("aria-label",
         sidebarState.right ? "جمع‌کردن پنل تاریخچهٔ گفتگوها" : "بازکردن پنل تاریخچهٔ گفتگوها");
     }
-    if (els.leftTabBackground) {
-      els.leftTabBackground.setAttribute("aria-expanded",
-        sidebarState.left ? "true" : "false");
-      els.leftTabBackground.setAttribute("aria-label",
-        sidebarState.left
-          ? "جمع‌کردن پنل فایل‌های تغییرکرده"
-          : "بازکردن پنل فایل‌های تغییرکرده");
+    for (const [btn, label] of [
+      [els.leftTabFiles, "فایل‌های تغییرکرده"],
+      [els.leftTabBackground, "فرایندهای پس‌زمینه"],
+    ]) {
+      if (!btn) continue;
+      const open = sidebarState.left
+        && btn.dataset.leftTab === sidebarState.leftTab;
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      btn.setAttribute("aria-label",
+        (open ? "جمع‌کردن پنل " : "بازکردن پنل ") + label);
     }
   }
 
@@ -3143,6 +3146,36 @@
         && sidebarState.leftTab === "files") clearUnseenCheckpoints();
     saveSidebarState();
     applySidebarState();
+  }
+
+  // Clicking either left edge tab opens the sidebar on that panel;
+  // clicking the already-open tab collapses it. (Regression: only the
+  // background tab had the toggle listener, so the files tab selected
+  // its panel but never opened the sidebar.)
+  function handleLeftTabClick(tab) {
+    const narrow = window.matchMedia
+      && window.matchMedia("(max-width: 980px)").matches;
+    const wasActive = sidebarState.leftTab === tab;
+    if (narrow) {
+      const drawerOpen = els.filesSidebar
+        && els.filesSidebar.classList.contains("open");
+      if (drawerOpen && wasActive) { closeSidebar(); return; }
+      selectLeftTab(tab);
+      closeSidebar();
+      if (els.filesSidebar) els.filesSidebar.classList.add("open");
+      els.sidebarScrim.hidden = false;
+      if (tab === "files") clearUnseenCheckpoints();
+      updateFilesBadge();
+      updateBackgroundBadge();
+      return;
+    }
+    if (sidebarState.left && wasActive) {
+      toggleSidebar("left");
+      return;
+    }
+    selectLeftTab(tab);
+    if (!sidebarState.left) toggleSidebar("left");
+    else applySidebarState();
   }
 
   function showFilesSidebar() {
@@ -3340,12 +3373,9 @@
       els.toggleRightSidebarBtn.addEventListener("click",
         () => toggleSidebar("right"));
     }
-    if (els.leftTabBackground) {
-      els.leftTabBackground.addEventListener("click",
-        () => toggleSidebar("left"));
-    }
     document.querySelectorAll("[data-left-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => selectLeftTab(btn.dataset.leftTab));
+      btn.addEventListener("click",
+        () => handleLeftTabClick(btn.dataset.leftTab));
     });
     els.sidebarScrim.addEventListener("click", closeSidebar);
     document.addEventListener("keydown", (e) => {
