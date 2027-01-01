@@ -163,7 +163,7 @@ def _compact_now(messages):
 def _parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="devagent",
-        description="devagent — a coding agent with nine tools, permissions, "
+        description="devagent — a coding agent with eleven tools, permissions, "
                     "AGENTS.md project memory, automatic compaction, and a "
                     "local Web UI.")
     parser.add_argument("--cwd", default=".", metavar="DIR",

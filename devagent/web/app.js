@@ -2662,6 +2662,8 @@
     run_bash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7l5 5-5 5M13 17h6"/></svg>',
     glob_files: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>',
     grep_search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
+    web_fetch: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>',
+    web_search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m20 20-5.5-5.5M7 10h6M10 7a9 9 0 0 1 0 6M10 7a9 9 0 0 0 0 6"/></svg>',
   };
 
   const TOOL_ACTIONS = {
@@ -2674,6 +2676,8 @@
     background_list: "فهرست فرایندهای پس‌زمینه",
     background_output: "خروجی فرایند پس‌زمینه",
     background_stop: "توقف فرایند پس‌زمینه",
+    web_fetch: "خواندن صفحهٔ وب",
+    web_search: "جست‌وجو در وب",
   };
 
   const STATUS_LABELS = {
@@ -2697,6 +2701,10 @@
       case "background_output":
       case "background_stop":
         return String(a.process_id ?? "");
+      case "web_fetch":
+        return String(a.url ?? "");
+      case "web_search":
+        return String(a.query ?? "");
       case "glob_files":
         return String(a.pattern ?? "");
       case "grep_search":
