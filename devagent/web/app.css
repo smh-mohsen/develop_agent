@@ -1914,7 +1914,8 @@ svg {
   animation: msgIn 0.25s ease both;
 }
 
-.note-text { direction: rtl; unicode-bidi: isolate; white-space: pre-wrap; }
+.note-text { direction: rtl; unicode-bidi: isolate; }
+.note-line { direction: rtl; unicode-bidi: isolate; text-align: center; }
 .bidi-isolate { unicode-bidi: isolate; direction: ltr; }
 
 .note[data-tone="good"] {

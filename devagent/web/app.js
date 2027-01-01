@@ -2405,23 +2405,31 @@
     return wrap;
   }
 
-  // Wrap latin runs (ids, paths, run_bash) in <bdi> so they stay
-  // isolated and never flip the surrounding Persian note to LTR.
+  // Each line is its own RTL block, and every latin run (filenames,
+  // ids, run_bash, numbers) is wrapped in <bdi dir="ltr"> so a line
+  // starting or ending with English never flips the Persian order.
   function bidiText(text) {
-    const wrap = span("note-text");
-    const parts = String(text || "").split(
-      /([A-Za-z0-9][A-Za-z0-9_./\\-]*)/g);
-    parts.forEach((part) => {
-      if (!part) return;
-      if (/^[A-Za-z0-9]/.test(part) && /[A-Za-z]/.test(part)) {
-        const bdi = document.createElement("bdi");
-        bdi.className = "bidi-isolate";
-        bdi.dir = "ltr";
-        bdi.textContent = part;
-        wrap.appendChild(bdi);
-      } else {
-        wrap.appendChild(document.createTextNode(part));
-      }
+    const wrap = div("note-text");
+    wrap.dir = "rtl";
+    String(text || "").split("\n").forEach((line) => {
+      const row = div("note-line");
+      row.dir = "rtl";
+      const parts = line.split(
+        /([A-Za-z0-9][A-Za-z0-9_./\\:@+~-]*)/g);
+      parts.forEach((part) => {
+        if (!part) return;
+        if (/^[A-Za-z0-9]/.test(part)) {
+          const bdi = document.createElement("bdi");
+          bdi.className = "bidi-isolate";
+          bdi.dir = "ltr";
+          bdi.textContent = part;
+          row.appendChild(bdi);
+        } else {
+          row.appendChild(document.createTextNode(part));
+        }
+      });
+      if (!row.childNodes.length) row.appendChild(document.createTextNode("\u00a0"));
+      wrap.appendChild(row);
     });
     return wrap;
   }
