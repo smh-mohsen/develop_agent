@@ -15,6 +15,7 @@
 import hashlib
 import json
 
+from ..images import IMAGE_TOKEN_ESTIMATE, is_image_part, text_of
 from ..tools.specs import TOOL_SPECS
 
 
@@ -52,8 +53,21 @@ def _fingerprint(messages):
     for m in messages[1:] if messages and messages[0].get("role") == "system" else messages:
         h.update(str(m.get("role") or "").encode())
         h.update(b"\0")
-        h.update(str(m.get("content") or "").encode())
-        h.update(b"\0")
+        content = m.get("content")
+        if isinstance(content, list):
+            # Multimodal: hash text and a digest of each image payload,
+            # never the raw base64 into the fingerprint string.
+            for part in content:
+                if is_image_part(part):
+                    url = str((part.get("image_url") or {}).get("url") or "")
+                    h.update(b"image:")
+                    h.update(hashlib.sha256(url.encode()).digest())
+                elif isinstance(part, dict):
+                    h.update(str(part.get("text") or "").encode())
+                h.update(b"\0")
+        else:
+            h.update(str(content or "").encode())
+            h.update(b"\0")
         for call in m.get("tool_calls") or []:
             fn = call.get("function") or {}
             h.update(str(fn.get("name") or "").encode())
@@ -89,7 +103,15 @@ def reset_calibration():
 def _raw_messages(messages):
     total = 0
     for m in messages:
-        total += estimate_tokens(m.get("content") or "")
+        content = m.get("content")
+        if isinstance(content, list):
+            # Image payloads are not text tokens; count a fixed internal
+            # estimate per image instead of the base64 length.
+            total += estimate_tokens(text_of(content))
+            total += IMAGE_TOKEN_ESTIMATE * sum(
+                1 for p in content if is_image_part(p))
+        else:
+            total += estimate_tokens(content or "")
         # Tool-call arguments are real context too: a 400k-char write_file
         # argument must not count as zero tokens.
         for call in m.get("tool_calls") or []:
