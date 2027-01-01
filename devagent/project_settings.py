@@ -31,7 +31,8 @@ Web UI (which edits it from its settings page, so hand-editing is optional):
 Rule patterns are ``Tool(argument-pattern)`` (or a bare ``Tool`` for every
 call of that tool).  Tool names may be the display name (``Bash``, ``Edit``,
 ``Write``, ``Read``, ``Glob``, ``Grep``, ``BackgroundList``,
-``BackgroundOutput``, ``BackgroundStop``) or the internal name (``run_bash``,
+``BackgroundOutput``, ``BackgroundStop``, ``WebFetch``, ``WebSearch``)
+or the internal name (``run_bash``,
 ``edit_file``, ...).  For ``Bash`` the argument pattern matches the command:
 exact text, a ``prefix:*`` prefix, or a ``*`` glob.  For file tools it is a
 path glob (``**`` crosses folders, ``*`` does not; a pattern without ``/``
@@ -99,6 +100,8 @@ TOOL_ALIASES = {
     "backgroundoutput": "background_output",
     "background_output": "background_output",
     "backgroundstop": "background_stop", "background_stop": "background_stop",
+    "webfetch": "web_fetch", "web_fetch": "web_fetch",
+    "websearch": "web_search", "web_search": "web_search",
 }
 DISPLAY_NAMES = {
     "run_bash": "Bash", "edit_file": "Edit", "write_file": "Write",
@@ -106,6 +109,7 @@ DISPLAY_NAMES = {
     "background_list": "BackgroundList",
     "background_output": "BackgroundOutput",
     "background_stop": "BackgroundStop",
+    "web_fetch": "WebFetch", "web_search": "WebSearch",
 }
 FILE_TOOLS = {"read_file", "write_file", "edit_file"}
 
@@ -160,7 +164,8 @@ def parse_rule_pattern(pattern):
             raise ValueError(
                 f"ابزار ناشناخته در قانون: {raw_tool} "
                 "(Bash, Edit, Write, Read, Glob, Grep, BackgroundList, "
-                "BackgroundOutput, BackgroundStop, mcp__<server>__<tool>)")
+                "BackgroundOutput, BackgroundStop, WebFetch, WebSearch, "
+                "mcp__<server>__<tool>)")
     inner = match.group(2)
     if inner is not None:
         inner = inner.strip()
@@ -259,6 +264,11 @@ def rule_matches(rule, tool, args, project_dir="."):
         return _command_pattern_matches(inner, args.get("command", ""))
     if tool in FILE_TOOLS:
         return _path_pattern_matches(inner, args.get("path", ""), project_dir)
+    if tool == "web_fetch":
+        # e.g. WebFetch(https://docs.example.com/*) -- glob on the URL.
+        return fnmatch.fnmatchcase(str(args.get("url", "")), inner)
+    if tool == "web_search":
+        return fnmatch.fnmatchcase(str(args.get("query", "")), inner)
     if tool in ("background_output", "background_stop"):
         # e.g. BackgroundStop(bg1) or BackgroundOutput(bg*)
         return fnmatch.fnmatchcase(str(args.get("process_id", "")), inner)

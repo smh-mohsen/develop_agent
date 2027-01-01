@@ -10,7 +10,8 @@ def test_specs_are_strict_tool_contracts():
     names = [s["function"]["name"] for s in TOOL_SPECS]
     assert names == ["read_file", "write_file", "edit_file", "run_bash",
                      "background_list", "background_output",
-                     "background_stop", "glob_files", "grep_search"]
+                     "background_stop", "glob_files", "web_fetch",
+                     "web_search", "grep_search"]
     for s in TOOL_SPECS:
         assert s["type"] == "function"
         fn = s["function"]

@@ -19,6 +19,11 @@
 #   fails safe: everything asks until it is fixed.
 # - Background processes: starting is a run_bash call (same gate);
 #   listing/reading output is read-only; stopping asks by default.
+# - Web tools (web_fetch/web_search) are read-only locally but send a
+#   URL/query off the machine, so they ask by default.  "always"
+#   remembers one host for web_fetch and the tool for web_search; an
+#   allow rule (WebFetch(https://docs.example.com/*), WebSearch) frees
+#   them explicitly.  They stay available in plan/review mode.
 # - MCP tools (mcp__<server>__<tool>, see mcp.py) can do anything their
 #   server can, so they ask by default. A project allow rule naming the
 #   tool (or a glob like mcp__files__*) frees it explicitly, and "always"
@@ -71,6 +76,12 @@ def always_key(tool, args):
     args = args if isinstance(args, dict) else {}
     if isinstance(tool, str) and tool.startswith("mcp__"):
         return f"mcp:{tool}"
+    if tool == "web_fetch":
+        from urllib.parse import urlparse
+        host = urlparse(str(args.get("url", ""))).hostname
+        return f"web_fetch:host:{host}" if host else None
+    if tool == "web_search":
+        return "web_search"
     if tool in FILE_TOOLS:
         path = args.get("path", "")
         if not path or tool == "read_file":
@@ -212,6 +223,13 @@ def classify(tool, args, allowlist, rules=None, settings_error=None):
         return Decision.ALLOW, "read-only"  # search stays in root, skips secrets
     if tool in ("background_list", "background_output"):
         return Decision.ALLOW, "read-only"  # only reads captured output
+    if tool in ("web_fetch", "web_search"):
+        if _allowlisted(tool, args, allowlist):
+            return Decision.ALLOW, "allowlisted web tool (this session)"
+        target = args.get("url", "") if tool == "web_fetch" \
+            else args.get("query", "")
+        return Decision.ASK, (f"{tool}: {target} "
+                              "(network request leaves this machine)")
     if tool == "background_stop":
         # Killing can take down a server the user relies on, so it asks;
         # an allow rule (BackgroundStop) is the explicit way to free it.

@@ -27,12 +27,17 @@ from .tools.search import glob_files, grep_search
 from .tools.background import (background_list, background_output,
                                background_stop)
 from .tools.shell import run_bash
+from .tools.web import web_fetch, web_search, WebError
 from .tools.specs import TOOL_SPECS
 
 MAX_STEPS = 40
 ALLOWLIST = set()  # grows as the user says "always allow"
+# web_fetch/web_search are read-only (they change nothing locally), so
+# plan/review keep them -- but they still ask permission by default,
+# because a URL/query leaves the machine (see permissions.py).
 READ_ONLY_TOOLS = {"read_file", "glob_files", "grep_search",
-                   "background_list", "background_output"}
+                   "background_list", "background_output",
+                   "web_fetch", "web_search"}
 OVERFLOW_MARKERS = ("context_length", "context length", "maximum context",
                     "too many tokens", "prompt is too long",
                     "context window")
@@ -48,6 +53,7 @@ TOOLS = {  # name -> python function
     "background_list": background_list,
     "background_output": background_output,
     "background_stop": background_stop,
+    "web_fetch": web_fetch, "web_search": web_search,
 }
 
 
@@ -441,6 +447,8 @@ def dispatch(call, ask_user, on_event=None, mode="build",
             content = mcp_manager.call(name, args)
         else:
             content = TOOLS[name](**args)  # finally: run it
+    except WebError as e:
+        content = f"<tool_error>{e}</tool_error>"
     except mcp_module.McpError as e:
         content = f"<tool_error>{e}</tool_error>"
     except TypeError as e:
