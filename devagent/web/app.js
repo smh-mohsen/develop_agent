@@ -16,6 +16,12 @@
     filesSidebar: $("filesSidebar"),
     filesSidebarBadge: $("filesSidebarBadge"),
     backgroundSidebarBadge: $("backgroundSidebarBadge"),
+    leftTabFiles: $("leftTabFiles"),
+    leftTabBackground: $("leftTabBackground"),
+    filesTabBadge: $("filesTabBadge"),
+    backgroundTabBadge: $("backgroundTabBadge"),
+    leftPanelFiles: $("leftPanelFiles"),
+    leftPanelBackground: $("leftPanelBackground"),
     versionText: $("versionText"),
     ctxTotal: $("ctxTotal"),
     ctxMax: $("ctxMax"),
@@ -1240,13 +1246,23 @@
     return sidebarState.left;
   }
 
+  function filesTabVisible() {
+    return leftSidebarVisible() && sidebarState.leftTab === "files";
+  }
+
   function updateFilesBadge() {
-    if (!els.filesSidebarBadge) return;
     const count = state.unseenCheckpointCount || 0;
-    els.filesSidebarBadge.hidden = count <= 0;
-    els.filesSidebarBadge.textContent = faNum(count);
+    if (els.filesSidebarBadge) {
+      els.filesSidebarBadge.hidden = count <= 0 || leftSidebarVisible();
+      els.filesSidebarBadge.textContent = faNum(count);
+    }
+    if (els.filesTabBadge) {
+      els.filesTabBadge.hidden = count <= 0;
+      els.filesTabBadge.textContent = faNum(count);
+    }
     if (els.toggleLeftSidebarBtn) {
-      els.toggleLeftSidebarBtn.classList.toggle("has-badge", count > 0);
+      els.toggleLeftSidebarBtn.classList.toggle(
+        "has-badge", count > 0 && !leftSidebarVisible());
     }
   }
 
@@ -1275,7 +1291,7 @@
       const fresh = ids.filter((id) => !state.seenCheckpointIds.has(id));
       if (fresh.length) {
         fresh.forEach((id) => state.freshCheckpointIds.add(id));
-        if (!leftSidebarVisible()) {
+        if (!filesTabVisible()) {
           state.unseenCheckpointCount += fresh.length;
         } else {
           clearUnseenCheckpoints();
@@ -1368,6 +1384,12 @@
     const running = (Array.isArray(state.backgroundProcesses)
       ? state.backgroundProcesses : []).filter((x) => x.running).length;
     const visible = leftSidebarVisible();
+    if (els.backgroundTabBadge) {
+      els.backgroundTabBadge.hidden = running <= 0;
+      els.backgroundTabBadge.textContent = faNum(running);
+      els.backgroundTabBadge.title = running
+        ? `${faNum(running)} فرایند پس‌زمینه در حال اجرا` : "";
+    }
     if (els.backgroundSidebarBadge) {
       els.backgroundSidebarBadge.hidden = running <= 0 || visible;
       els.backgroundSidebarBadge.textContent = faNum(running);
@@ -1380,8 +1402,8 @@
       els.toggleLeftSidebarBtn.classList.toggle(
         "has-running-bg", running > 0 && !visible);
       els.toggleLeftSidebarBtn.title = running > 0 && !visible
-        ? `فایل‌های تغییرکرده · ${faNum(running)} فرایند پس‌زمینه در حال اجرا`
-        : "فایل‌های تغییرکرده";
+        ? `پنل چپ · ${faNum(running)} فرایند پس‌زمینه در حال اجرا`
+        : "فایل‌های تغییرکرده و فرایندهای پس‌زمینه";
       if (pulse && running > 0 && !visible) {
         els.toggleLeftSidebarBtn.classList.remove("bg-badge-pulse");
         // Restart the animation even if a previous pulse just ran.
@@ -1397,11 +1419,8 @@
   }
 
   function openBackgroundPanel() {
+    selectLeftTab("background");
     showFilesSidebar();
-    const section = document.querySelector(".side-section-bg");
-    if (section && typeof section.scrollIntoView === "function") {
-      section.scrollIntoView({ block: "start", behavior: "smooth" });
-    }
     refreshBackground();
   }
 
@@ -1420,7 +1439,8 @@
     state.knownRunningBackgroundIds = new Set(runningIds);
     state.backgroundLoaded = true;
     renderBackground();
-    if (fresh.length && !leftSidebarVisible()) {
+    if (fresh.length && !(leftSidebarVisible()
+        && sidebarState.leftTab === "background")) {
       updateBackgroundBadge(true);
       toast(
         `فرایند پس‌زمینه ${fresh.join("، ")} شروع شد و در حال اجراست.`,
@@ -3057,16 +3077,48 @@
   // Both sidebars collapse/expand; the choice persists across reloads.
   // On narrow screens they become drawers instead of collapsing.
   const SIDEBAR_STATE_KEY = "devagent-sidebars";
-  const sidebarState = { right: true, left: true };
+  const sidebarState = { right: true, left: true, leftTab: "files" };
   try {
     const saved = JSON.parse(localStorage.getItem(SIDEBAR_STATE_KEY) || "{}");
     if (typeof saved.right === "boolean") sidebarState.right = saved.right;
     if (typeof saved.left === "boolean") sidebarState.left = saved.left;
+    if (saved.leftTab === "files" || saved.leftTab === "background") {
+      sidebarState.leftTab = saved.leftTab;
+    }
   } catch (_) { /* ignore */ }
+
+  function saveSidebarState() {
+    try {
+      localStorage.setItem(SIDEBAR_STATE_KEY, JSON.stringify(sidebarState));
+    } catch (_) { /* ignore */ }
+  }
+
+  // Left sidebar tabs: changed files and background processes, each
+  // its own pill; the selected tab persists across reloads.
+  function selectLeftTab(tab) {
+    sidebarState.leftTab = tab === "background" ? "background" : "files";
+    const files = sidebarState.leftTab === "files";
+    if (els.leftTabFiles) {
+      els.leftTabFiles.classList.toggle("is-active", files);
+      els.leftTabFiles.setAttribute("aria-selected", files ? "true" : "false");
+    }
+    if (els.leftTabBackground) {
+      els.leftTabBackground.classList.toggle("is-active", !files);
+      els.leftTabBackground.setAttribute(
+        "aria-selected", files ? "false" : "true");
+    }
+    if (els.leftPanelFiles) els.leftPanelFiles.hidden = !files;
+    if (els.leftPanelBackground) els.leftPanelBackground.hidden = files;
+    if (files && leftSidebarVisible()) clearUnseenCheckpoints();
+    saveSidebarState();
+    updateFilesBadge();
+    updateBackgroundBadge();
+  }
 
   function applySidebarState() {
     document.body.classList.toggle("sidebar-right-collapsed", !sidebarState.right);
     document.body.classList.toggle("sidebar-left-collapsed", !sidebarState.left);
+    selectLeftTab(sidebarState.leftTab);
     updateBackgroundBadge();
     if (els.toggleRightSidebarBtn) {
       els.toggleRightSidebarBtn.setAttribute("aria-expanded",
@@ -3094,16 +3146,18 @@
       if (opening && panel) {
         panel.classList.add("open");
         els.sidebarScrim.hidden = false;
-        if (side === "left") clearUnseenCheckpoints();
+        if (side === "left" && sidebarState.leftTab === "files") {
+          clearUnseenCheckpoints();
+        }
       }
+      updateFilesBadge();
       updateBackgroundBadge();
       return;
     }
     sidebarState[side] = !sidebarState[side];
-    if (side === "left" && sidebarState.left) clearUnseenCheckpoints();
-    try {
-      localStorage.setItem(SIDEBAR_STATE_KEY, JSON.stringify(sidebarState));
-    } catch (_) { /* ignore */ }
+    if (side === "left" && sidebarState.left
+        && sidebarState.leftTab === "files") clearUnseenCheckpoints();
+    saveSidebarState();
     applySidebarState();
   }
 
@@ -3114,12 +3168,13 @@
       closeSidebar();
       if (els.filesSidebar) els.filesSidebar.classList.add("open");
       els.sidebarScrim.hidden = false;
-      clearUnseenCheckpoints();
+      if (sidebarState.leftTab === "files") clearUnseenCheckpoints();
     } else if (!sidebarState.left) {
       toggleSidebar("left");
-    } else {
+    } else if (sidebarState.leftTab === "files") {
       clearUnseenCheckpoints();
     }
+    updateFilesBadge();
     updateBackgroundBadge();
   }
 
@@ -3132,6 +3187,7 @@
     els.sidebar.classList.remove("open");
     if (els.filesSidebar) els.filesSidebar.classList.remove("open");
     els.sidebarScrim.hidden = true;
+    updateFilesBadge();
     updateBackgroundBadge();
   }
 
@@ -3304,6 +3360,9 @@
       els.toggleLeftSidebarBtn.addEventListener("click",
         () => toggleSidebar("left"));
     }
+    document.querySelectorAll("[data-left-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => selectLeftTab(btn.dataset.leftTab));
+    });
     els.sidebarScrim.addEventListener("click", closeSidebar);
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {

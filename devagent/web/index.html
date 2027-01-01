@@ -183,18 +183,19 @@
       </footer>
     </main>
 
-    <aside class="sidebar sidebar-left" id="filesSidebar" aria-label="پنل فایل‌های تغییرکرده">
+    <aside class="sidebar sidebar-left" id="filesSidebar" aria-label="پنل فایل‌های تغییرکرده و فرایندهای پس‌زمینه">
+      <div class="left-tabs" role="tablist" aria-label="بخش‌های پنل چپ">
+        <button class="left-tab is-active" id="leftTabFiles" type="button" role="tab" aria-selected="true" aria-controls="leftPanelFiles" data-left-tab="files">
+          <span>فایل‌های تغییرکرده</span>
+          <span class="left-tab-badge" id="filesTabBadge" hidden>۰</span>
+        </button>
+        <button class="left-tab" id="leftTabBackground" type="button" role="tab" aria-selected="false" aria-controls="leftPanelBackground" data-left-tab="background">
+          <span>فرایندهای پس‌زمینه</span>
+          <span class="left-tab-badge left-tab-badge-bg" id="backgroundTabBadge" hidden>۰</span>
+        </button>
+      </div>
       <div class="side-scroll">
-        <section class="side-section side-section-bg" aria-labelledby="sideBackgroundTitle">
-          <div class="side-label-row">
-            <h2 class="side-label" id="sideBackgroundTitle">فرایندهای پس‌زمینه <span class="bg-running-count" id="bgRunningCount" hidden></span></h2>
-            <button class="mini-add-btn" id="refreshBackgroundBtn" type="button" aria-label="به‌روزرسانی فرایندهای پس‌زمینه" title="به‌روزرسانی">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>
-            </button>
-          </div>
-          <div class="checkpoint-list bg-list" id="backgroundList" role="list" aria-label="فهرست فرایندهای پس‌زمینه"></div>
-        </section>
-        <section class="side-section" aria-labelledby="sideCheckpointsTitle">
+        <section class="side-section" id="leftPanelFiles" role="tabpanel" aria-labelledby="leftTabFiles">
           <div class="side-label-row">
             <h2 class="side-label" id="sideCheckpointsTitle">فایل‌های تغییرکرده</h2>
             <button class="mini-add-btn" id="refreshCheckpointsBtn" type="button" aria-label="به‌روزرسانی فایل‌های تغییرکرده" title="به‌روزرسانی">
@@ -203,11 +204,19 @@
           </div>
           <div class="checkpoint-list" id="checkpointList" role="list" aria-label="فهرست فایل‌های تغییرکرده"></div>
         </section>
-
+        <section class="side-section side-section-bg" id="leftPanelBackground" role="tabpanel" aria-labelledby="leftTabBackground" hidden>
+          <div class="side-label-row">
+            <h2 class="side-label" id="sideBackgroundTitle">فرایندهای پس‌زمینه <span class="bg-running-count" id="bgRunningCount" hidden></span></h2>
+            <button class="mini-add-btn" id="refreshBackgroundBtn" type="button" aria-label="به‌روزرسانی فرایندهای پس‌زمینه" title="به‌روزرسانی">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>
+            </button>
+          </div>
+          <div class="checkpoint-list bg-list" id="backgroundList" role="list" aria-label="فهرست فرایندهای پس‌زمینه"></div>
+        </section>
       </div>
     </aside>
 
-    <button class="sidebar-strip sidebar-strip-left" id="toggleLeftSidebarBtn" type="button" aria-label="جمع‌کردن پنل فایل‌های تغییرکرده" aria-controls="filesSidebar" aria-expanded="true" title="فایل‌های تغییرکرده">
+    <button class="sidebar-strip sidebar-strip-left" id="toggleLeftSidebarBtn" type="button" aria-label="جمع‌کردن پنل چپ" aria-controls="filesSidebar" aria-expanded="true" title="فایل‌های تغییرکرده و فرایندهای پس‌زمینه">
       <span class="sidebar-strip-title">فایل‌های تغییرکرده</span>
       <span class="sidebar-strip-badge bg-strip-badge" id="backgroundSidebarBadge" hidden title="فرایند پس‌زمینه در حال اجرا">۰</span>
       <span class="sidebar-strip-badge" id="filesSidebarBadge" hidden>۰</span>
