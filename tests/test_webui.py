@@ -1259,3 +1259,36 @@ def test_context_exact_totals_are_per_chat_and_persisted(tmp_path, monkeypatch):
         assert ctx["conversation_total_tokens"] == 5216
     finally:
         reopened.close()
+
+
+def test_web_ui_layout_sidebars_and_boot_regression():
+    root = Path(webui.STATIC_ROOT)
+    html = (root / "index.html").read_text(encoding="utf-8")
+    js = (root / "app.js").read_text(encoding="utf-8")
+    css = (root / "app.css").read_text(encoding="utf-8")
+    # Regression: a renamed helper left stale calls that threw at init,
+    # before connect() ran, leaving the app stuck on "connecting".
+    assert "refreshSettingsStatus" not in js
+    assert "function updateSettingsButtons()" in js
+    assert js.index("updateSettingsButtons();") < js.index("connect();")
+    # New-chat button sits next to the chats heading; no bottom button.
+    assert html.count('id="newChatBtn"') == 1
+    assert 'id="newChatMiniBtn"' not in html
+    assert "sidebar-footer" not in html
+    assert html.index('id="sideChatsTitle"') < html.index('id="newChatBtn"') \
+        < html.index('id="chatList"')
+    assert "گفتگوی جدید" in html
+    # Changed-files panel lives in its own left sidebar, clearly named.
+    assert 'id="filesSidebar"' in html
+    assert html.index("</main>") < html.index('id="filesSidebar"')
+    assert "فایل‌های تغییرکرده" in html
+    assert "نقطه‌های بازگشت" not in html
+    assert 'id="checkpointList"' in html
+    # Both sidebars collapse/expand with persisted state.
+    assert 'id="toggleRightSidebarBtn"' in html
+    assert 'id="toggleLeftSidebarBtn"' in html
+    assert "devagent-sidebars" in js
+    assert "sidebar-right-collapsed" in js and "sidebar-left-collapsed" in js
+    assert "body.sidebar-right-collapsed #sidebar" in css
+    assert "body.sidebar-left-collapsed #filesSidebar" in css
+    assert ".sidebar-left" in css
