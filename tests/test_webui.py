@@ -1386,10 +1386,13 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     assert 'class="left-edge-tabs"' in html
     assert "تاریخچهٔ گفتگوها" in html
     assert "writing-mode: vertical-rl" in css
-    # Strips live at the shell edges, not in the topbar.
-    assert html.index('id="toggleRightSidebarBtn"') < html.index('id="sidebar"')
-    # Edge tabs sit outside, after the sidebar at the shell edge.
-    assert html.index('id="filesSidebar"') < html.index('class="left-edge-tabs"')
+    # Tabs sit on each panel's chat-facing edge (between panel and
+    # chat) so they travel with the panel when it opens, not fixed
+    # at the screen edge.
+    assert html.index('id="sidebar"') < html.index('id="toggleRightSidebarBtn"')
+    assert html.index('id="toggleRightSidebarBtn"') < html.index('class="main"')
+    assert html.index('class="main"') < html.index('class="left-edge-tabs"')
+    assert html.index('class="left-edge-tabs"') < html.index('id="filesSidebar"')
     assert "devagent-sidebars" in js
     assert "sidebar-right-collapsed" in js and "sidebar-left-collapsed" in js
     assert "body.sidebar-right-collapsed #sidebar" in css
@@ -1418,7 +1421,7 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     assert "handleLeftTabClick(btn.dataset.leftTab)" in js
     assert "els.leftTabBackground.addEventListener" not in js
     # Folder-tab shape on both edges: flat against panel, rounded
-    # bulge outward, stacked sharing a border (no gap/floating pill).
+    # bulge toward the chat, stacked sharing a border.
     assert "border-radius: 24px 0 0 24px" in css
     assert "border-radius: 0 24px 24px 0" in css
     assert "flex-direction: column" in css
