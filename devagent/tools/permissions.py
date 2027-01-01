@@ -17,6 +17,10 @@
 #   still ask -- an allow rule can never silently allow them; then allow
 #   rules; then the built-in defaults below. An invalid settings file
 #   fails safe: everything asks until it is fixed.
+# - MCP tools (mcp__<server>__<tool>, see mcp.py) can do anything their
+#   server can, so they ask by default. A project allow rule naming the
+#   tool (or a glob like mcp__files__*) frees it explicitly, and "always"
+#   remembers that one exact tool for the session.
 import os
 import re
 import shlex
@@ -62,6 +66,8 @@ def always_key(tool, args):
     must never be remembered (sensitive, outside project, metachars,
     interpreter)."""
     args = args if isinstance(args, dict) else {}
+    if isinstance(tool, str) and tool.startswith("mcp__"):
+        return f"mcp:{tool}"
     if tool in FILE_TOOLS:
         path = args.get("path", "")
         if not path or tool == "read_file":
@@ -205,4 +211,10 @@ def classify(tool, args, allowlist, rules=None, settings_error=None):
         if _allowlisted(tool, args, allowlist):
             return Decision.ALLOW, "allowlisted command"
         return Decision.ASK, f"run: {cmd}"
+    if isinstance(tool, str) and tool.startswith("mcp__"):
+        if _allowlisted(tool, args, allowlist):
+            return Decision.ALLOW, "allowlisted MCP tool (this session)"
+        server = tool.split("__")[1] if "__" in tool[5:] else "?"
+        return Decision.ASK, (f"MCP tool {tool} (server '{server}' can "
+                              "act outside devagent's file/shell gates)")
     return Decision.ASK, f"{tool} {args.get('path', '')}"
