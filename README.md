@@ -180,8 +180,30 @@ OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شو�
 │       ├── compact.py           # compact / maybe_compact
 │       └── prefetch.py          # project_snapshot
 ├── examples/buggy_repo/         # باگ عمدی parse_duration + AGENTS.md + verify.py
-└── tests/                       # ۲۵۰ تست با pytest (مدل شبیه‌سازی‌شده + سرور محلی آزمایشی)
+└── tests/                       # ۲۵۵ تست با pytest (مدل شبیه‌سازی‌شده + سرور محلی آزمایشی)
 ```
+
+## نصب
+
+با یک دستور، بدون کلون و ساخت محیط مجازی دستی:
+
+```bash
+pipx install git+https://github.com/smh-mohsen/develop_agent
+# یا
+uv tool install git+https://github.com/smh-mohsen/develop_agent
+# یا با pip داخل محیط مجازی خودتان
+pip install git+https://github.com/smh-mohsen/develop_agent
+```
+
+بعد در پوشهٔ پروژهٔ خودتان:
+
+```bash
+devagent
+devagent --web
+```
+
+نسخه‌های آماده (wheel و sdist) هم با هر تگ نسخه روی صفحهٔ Releases گیت‌هاب
+منتشر می‌شوند و از فایل wheel هم قابل نصب‌اند.
 
 ## راه‌اندازی (اتصال به سرویس مدل)
 
@@ -655,7 +677,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-۲۵۰ تست بدون تماس واقعی با API اجرا می‌شوند (پاسخ‌های مدل شبیه‌سازی شده‌اند) و
+۲۵۵ تست بدون تماس واقعی با API اجرا می‌شوند (پاسخ‌های مدل شبیه‌سازی شده‌اند) و
 این‌ها را پوشش می‌دهند: قرارداد ابزارها، همهٔ گاردهای `edit_file`، بریدن و
 timeout شل، الگوهای خطرناک و allowlist، ترتیب `AGENTS.md`، اسمبل سیستم‌پرامپت،
 گزارش `/context`، فشرده‌سازی و مرز امن tool call، pre-fetch، تنظیمات اتصال
@@ -741,3 +763,7 @@ stdio آزمایشی و یک سرور HTTP محلی پوشش دارند: اتص�
 compaction، و جستجوی معنایی هفتهٔ ۷. معماری برای افزودن آن‌ها باز است.
 Web UI محلی، ذخیرهٔ محلی گفتگوها/تنظیمات، قوانین و قلاب‌های پروژه و
 فایل‌های تغییرکرده افزوده‌هایی خارج از PDFهای دوره‌اند.
+
+## مجوز
+
+این پروژه تحت مجوز MIT منتشر می‌شود؛ متن کامل در فایل `LICENSE` است.
