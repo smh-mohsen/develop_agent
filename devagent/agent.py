@@ -23,10 +23,12 @@ from .context.budget import (calibrate, count_context, count_messages,
 from .context.compact import maybe_compact
 from .context.system import build_system_prompt
 from .images import messages_have_images, strip_images
+from .isolation import IsolationError, create_isolation
 from .llm import client, MODEL
 from .tools import shell as shell_tool
 from .tools.edit import edit_file
 from .tools.fs import read_file, write_file
+from .tools.paths import override_active, project_root, project_root_override
 from .tools.permissions import always_key, classify, permission_meta, Decision
 from .tools.search import glob_files, grep_search
 from .tools.background import (background_list, background_output,
@@ -93,7 +95,9 @@ TOOLS = {  # name -> python function
     "background_output": background_output,
     "background_stop": background_stop,
     "web_fetch": web_fetch, "web_search": web_search,
-    "remember": append_note,
+    # project_root() is the isolated copy inside a general subagent,
+    # so a remembered note merges back like any other file change.
+    "remember": lambda note: append_note(note, project_dir=project_root()),
 }
 
 
@@ -494,7 +498,7 @@ def dispatch(call, ask_user, on_event=None, mode="build",
             and not mcp_module.is_mcp_tool(name):
         return rejected(f"<tool_error>unknown tool: {name}</tool_error>",
                         "unknown tool", args=args)
-    project_dir = os.getcwd()
+    project_dir = project_root()
     settings_error = None
     if settings is None:
         try:
@@ -552,9 +556,11 @@ def dispatch(call, ask_user, on_event=None, mode="build",
                  output=block_reason)
             emit("tool_result", call_id=call.id, content=content)
             return content
-    if checkpoint_manager is not None and name in ("write_file", "edit_file",
-                                                   "remember"):
+    if checkpoint_manager is not None and not override_active() \
+            and name in ("write_file", "edit_file", "remember"):
         # Snapshot before the first mutation of this file in the turn.
+        # Inside an isolated subagent copy there is nothing to snapshot:
+        # the merge snapshots each main-tree file before applying it.
         target = (memory_path(find_repo_root(project_dir))
                   if name == "remember"
                   else args.get("path", ""))
@@ -602,13 +608,16 @@ def _run_subagent(call, args, ask_user, on_event, mode="build",
                   stop_event=None, usage_out=None):
     """Run one delegated task with fresh context; return its report.
 
-    Same project, tools, permissions, hooks, rules and checkpoint
-    manager as the parent (writes land in the same changed-files
-    record). explore runs in plan mode (read-only tools only, no MCP);
-    general runs in build mode. The subagent never sees the task tool.
-    Its exact provider usage is merged into the parent's usage_out.
-    Failures come back as a tool error, never as a crashed turn --
-    except a user stop, which propagates.
+    Same tools, permissions, hooks and rules as the parent. explore
+    runs in plan mode (read-only tools only, no MCP) in the main tree;
+    general runs in build mode inside an isolated copy (git worktree
+    or temp copy, see isolation.py) and merges back file by file only
+    on success -- conflicts are reported, never overwritten, merged
+    files land in the parent's changed-files record, and a failed
+    subagent leaves the main tree untouched. The subagent never sees
+    the task tool. Its exact provider usage is merged into the
+    parent's usage_out. Failures come back as a tool error, never as
+    a crashed turn -- except a user stop, which propagates.
     """
     def emit(kind, **data):
         if on_event is not None:
@@ -627,8 +636,21 @@ def _run_subagent(call, args, ask_user, on_event, mode="build",
         timeout = SUBAGENT_TIMEOUT_S
     timeout = max(1, min(timeout, MAX_SUBAGENT_TIMEOUT_S))
 
+    main_cwd = os.getcwd()
+    isolation = None
+    if sub_type == "general":
+        try:
+            isolation = create_isolation(main_cwd)
+        except IsolationError as e:
+            emit("subagent", call_id=call.id, subagent_type=sub_type,
+                 task=task, status="error", detail=str(e)[:200])
+            return (f"<tool_error>subagent (general) could not start "
+                    f"in an isolated copy: {e}. The main tree was not "
+                    f"touched.</tool_error>")
     emit("subagent", call_id=call.id, subagent_type=sub_type, task=task,
-         status="running")
+         status="running",
+         isolation=isolation.kind if isolation else None,
+         isolation_root=isolation.work_root if isolation else None)
     instruction = (
         "\n\n# Subagent assignment\n"
         "You are a subagent working on one delegated task. You cannot "
@@ -636,15 +658,26 @@ def _run_subagent(call, args, ask_user, on_event, mode="build",
         + ("You are read-only: investigate and report; do not try to "
            "change anything. " if sub_type == "explore" else
            "You may edit files and run commands; every action still "
-           "passes the user's permission gate. ")
+           "passes the user's permission gate. You are working in an "
+           "isolated copy of the project: your changes merge back to "
+           "the main tree file by file only if you finish "
+           "successfully, and a file that also changed in the main "
+           "tree meanwhile conflicts and is not overwritten. Stay "
+           "within the files your assignment gives you; do not touch "
+           "files assigned to other parallel subagents. ")
         + "Finish with a self-contained final report: what you found or "
           "changed (files, evidence), how you verified it, and anything "
           "left uncertain. The report is the only thing the parent sees.")
+    prompt = build_system_prompt(
+        root=isolation.work_root if isolation else None,
+        memory_start=main_cwd)
     messages = [
-        {"role": "system", "content": build_system_prompt() + instruction},
+        {"role": "system", "content": prompt + instruction},
         {"role": "user", "content": task},
     ]
     sub_usage = {}
+    discarded = ("; its isolated changes were discarded"
+                 if isolation is not None else "")
 
     def sub_event(kind, data):
         data = dict(data or {})
@@ -664,8 +697,8 @@ def _run_subagent(call, args, ask_user, on_event, mode="build",
         # text_delta / step / usage stay inside: the parent chat shows
         # the subagent card, not its token stream.
 
-    try:
-        report = run_agent(
+    def run_sub():
+        return run_agent(
             messages, ask_user, on_event=sub_event,
             mode="plan" if sub_type == "explore" else "build",
             stop_event=stop_event, usage_out=sub_usage,
@@ -673,32 +706,65 @@ def _run_subagent(call, args, ask_user, on_event, mode="build",
             mcp_manager=mcp_manager, _depth=1,
             _max_steps=MAX_SUBAGENT_STEPS,
             _deadline=time.monotonic() + timeout)
-    except AgentStopped:
-        _merge_usage(usage_out, sub_usage)
-        emit("subagent", call_id=call.id, subagent_type=sub_type,
-             task=task, status="error", detail="stopped")
-        if stop_event is not None and stop_event.is_set():
-            raise  # user pressed stop: the whole turn stops
-        return (f"<tool_error>subagent ({sub_type}) timed out after "
-                f"{timeout}s</tool_error>")
-    except Exception as e:  # model/network failure is data, not a crash
-        _merge_usage(usage_out, sub_usage)
-        emit("subagent", call_id=call.id, subagent_type=sub_type,
-             task=task, status="error", detail=f"{type(e).__name__}: {e}")
-        return (f"<tool_error>subagent ({sub_type}) failed: "
-                f"{type(e).__name__}: {e}</tool_error>")
-    _merge_usage(usage_out, sub_usage)
-    if not isinstance(report, str) or report.startswith(("[error:", "[stopped:")):
-        emit("subagent", call_id=call.id, subagent_type=sub_type,
-             task=task, status="error", detail=str(report)[:200])
-        return f"<tool_error>subagent ({sub_type}): {report}</tool_error>"
-    if len(report) > MAX_SUBAGENT_REPORT_CHARS:
-        report = (report[:MAX_SUBAGENT_REPORT_CHARS]
-                  + "\n… [report truncated]")
-    emit("subagent", call_id=call.id, subagent_type=sub_type, task=task,
-         status="done", usage=dict(sub_usage))
-    return f"[subagent {sub_type} report]\n{report}"
 
+    try:
+        try:
+            if isolation is not None:
+                with project_root_override(isolation.work_root):
+                    report = run_sub()
+            else:
+                report = run_sub()
+        except AgentStopped:
+            _merge_usage(usage_out, sub_usage)
+            emit("subagent", call_id=call.id, subagent_type=sub_type,
+                 task=task, status="error", detail="stopped")
+            if stop_event is not None and stop_event.is_set():
+                raise  # user pressed stop: the whole turn stops
+            return (f"<tool_error>subagent ({sub_type}) timed out after "
+                    f"{timeout}s{discarded}</tool_error>")
+        except Exception as e:  # model/network failure is data, not a crash
+            _merge_usage(usage_out, sub_usage)
+            emit("subagent", call_id=call.id, subagent_type=sub_type,
+                 task=task, status="error",
+                 detail=f"{type(e).__name__}: {e}")
+            return (f"<tool_error>subagent ({sub_type}) failed: "
+                    f"{type(e).__name__}: {e}{discarded}</tool_error>")
+        _merge_usage(usage_out, sub_usage)
+        if not isinstance(report, str) or report.startswith(
+                ("[error:", "[stopped:")):
+            emit("subagent", call_id=call.id, subagent_type=sub_type,
+                 task=task, status="error", detail=str(report)[:200])
+            return (f"<tool_error>subagent ({sub_type}): {report}"
+                    f"{discarded}</tool_error>")
+        if len(report) > MAX_SUBAGENT_REPORT_CHARS:
+            report = (report[:MAX_SUBAGENT_REPORT_CHARS]
+                      + "\n… [report truncated]")
+        merge_note = ""
+        merge_problem = False
+        if isolation is not None:
+            def announce_checkpoint():
+                if checkpoint_manager is not None:
+                    emit("checkpoint",
+                         checkpoint=checkpoint_manager.summary())
+            try:
+                merged = isolation.merge(
+                    checkpoint_manager=checkpoint_manager,
+                    on_checkpoint=announce_checkpoint)
+                merge_note = "\n" + isolation.describe_merge(merged)
+                merge_problem = bool(merged["conflicts"]
+                                     or merged["errors"])
+            except Exception as e:  # merge failure is explicit, not silent
+                merge_note = (f"\n[isolation merge failed: "
+                              f"{type(e).__name__}: {e}]")
+                merge_problem = True
+        emit("subagent", call_id=call.id, subagent_type=sub_type,
+             task=task, status="error" if merge_problem else "done",
+             detail="merge conflict/error" if merge_problem else "",
+             usage=dict(sub_usage))
+        return f"[subagent {sub_type} report]\n{report}{merge_note}"
+    finally:
+        if isolation is not None:
+            isolation.cleanup()
 
 def _merge_usage(usage_out, sub_usage):
     if usage_out is None or not sub_usage:

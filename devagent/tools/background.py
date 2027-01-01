@@ -112,8 +112,10 @@ class BackgroundManager:
         # the child is fully detached from the turn that started it.
         env = dict(os.environ)
         env["PYTHONUNBUFFERED"] = "1"
+        from .paths import project_root
+        cwd = project_root()
         kwargs = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                      stdin=subprocess.DEVNULL, cwd=os.getcwd(),
+                      stdin=subprocess.DEVNULL, cwd=cwd,
                       env=env, close_fds=True)
         if os.name != "nt":
             kwargs["start_new_session"] = True  # own group: kill the tree
@@ -122,7 +124,7 @@ class BackgroundManager:
                                     **kwargs)
         except Exception as e:
             return f"<tool_error>could not start: {e}</tool_error>"
-        entry = _Entry(pid, command, str(reason or ""), os.getcwd(), proc)
+        entry = _Entry(pid, command, str(reason or ""), cwd, proc)
         entry.reader = threading.Thread(target=self._drain, args=(entry,),
                                         daemon=True, name=f"bg-{pid}")
         with self._lock:
@@ -330,6 +332,19 @@ class BackgroundManager:
             entry.ended_at = time.time()
         if entry.reader is not None:
             entry.reader.join(timeout=1)
+
+    def stop_in(self, root):
+        """Stop processes started inside ``root`` (an isolated subagent
+        tree about to be deleted); processes elsewhere keep running."""
+        root = os.path.realpath(root)
+        with self._lock:
+            items = [e for e in self._entries.values() if e.running
+                     and (os.path.realpath(e.cwd) == root
+                          or os.path.realpath(e.cwd).startswith(
+                              root + os.sep))]
+        for entry in items:
+            self._terminate(entry)
+        return len(items)
 
     def stop_all(self):
         """Kill everything still running (app exit / session close)."""
