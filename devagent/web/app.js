@@ -8,7 +8,24 @@
   const faDigits = (s) => String(s ?? "").replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
   const reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
-  const voice = { recognition: null, recording: false, baseText: "" };
+  const voice = {
+    status: "idle", // idle|awaitingConsent|preparing|recording|transcribing|error
+    worker: null,
+    mic: null,
+    timers: [],
+    sessionSeq: 0,
+    session: 0,
+    baseText: "",
+    committed: [],
+    open: [],
+    tail: [],
+    modelReady: false,
+    progress: 0,
+    downloading: false,
+    elapsed: 0,
+    errorMessage: "",
+    abortController: null,
+  };
 
   const els = {
     sidebar: $("sidebar"),
@@ -63,7 +80,16 @@
     attachBtn: $("attachBtn"),
     micBtn: $("micBtn"),
     voiceStatus: $("voiceStatus"),
-    voiceLanguage: $("voiceLanguage"),
+    voiceConsentDialog: $("voiceConsentDialog"),
+    closeVoiceConsentBtn: $("closeVoiceConsentBtn"),
+    cancelVoiceConsentBtn: $("cancelVoiceConsentBtn"),
+    confirmVoiceDownloadBtn: $("confirmVoiceDownloadBtn"),
+    voiceDownloadProgressWrap: $("voiceDownloadProgressWrap"),
+    voiceDownloadProgress: $("voiceDownloadProgress"),
+    voiceDownloadPercent: $("voiceDownloadPercent"),
+    voiceConsentError: $("voiceConsentError"),
+    voiceModelStatus: $("voiceModelStatus"),
+    deleteVoiceModelBtn: $("deleteVoiceModelBtn"),
     fileInput: $("fileInput"),
     attachmentList: $("attachmentList"),
     modeBtn: $("modeBtn"),
@@ -915,10 +941,8 @@
       const value = Number(state.settings.max_parallel_subagents);
       els.maxParallelSubagents.value = Number.isInteger(value) ? value : 4;
     }
-    if (els.voiceLanguage) {
-      els.voiceLanguage.value = state.settings.voice_language || "fa-IR";
-    }
     showGeneralSettingsError("");
+    refreshVoiceModelStatus();
   }
 
   async function saveGeneralSettings(ev) {
@@ -930,15 +954,8 @@
       if (els.maxParallelSubagents) els.maxParallelSubagents.focus();
       return;
     }
-    const voiceLanguage = els.voiceLanguage
-      ? els.voiceLanguage.value.trim() : "fa-IR";
-    if (!/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(voiceLanguage)) {
-      showGeneralSettingsError("زبان ورودی صوتی معتبر نیست؛ نمونه: fa-IR");
-      if (els.voiceLanguage) els.voiceLanguage.focus();
-      return;
-    }
     if (await providerRequest("/api/settings/general",
-        { max_parallel_subagents: value, voice_language: voiceLanguage },
+        { max_parallel_subagents: value },
         "تنظیمات عمومی ذخیره شد.")) {
       renderGeneralSettings();
     }
@@ -2707,6 +2724,7 @@
     if (!cmd) return;
     if (execute) {
       hideSlashMenu();
+      discardVoiceSession();
       els.promptInput.value = "";
       autoResize();
       await handleSlashCommand(cmd.name);
@@ -2784,7 +2802,7 @@
     if (els.modeLabel) els.modeLabel.textContent = modeLabelFor(state.mode);
     if (els.modeBtn) els.modeBtn.disabled = !editable;
     if (els.attachBtn) els.attachBtn.disabled = blockTools;
-    if (els.micBtn) els.micBtn.disabled = blockTools && !voice.recording;
+    if (els.micBtn) els.micBtn.disabled = blockTools && voice.status !== "recording";
     if (els.cwdBtn) els.cwdBtn.disabled = blockTools || state.chatActionBusy || state.cwdSaving;
 
     if (blockTools) closeMenus();
@@ -2853,6 +2871,7 @@
 
     if (text.startsWith("/") && !attachments.length) {
       hideSlashMenu();
+      discardVoiceSession();
       els.promptInput.value = "";
       autoResize();
       await handleSlashCommand(text);
@@ -2872,6 +2891,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || "ارسال پیام ناموفق بود.");
+      discardVoiceSession();
       els.promptInput.value = "";
       state.attachments = [];
       renderAttachments();
@@ -3855,6 +3875,701 @@
     }
   }
 
+  // ------------------------------------------------------------------
+  // Persian voice input (TinyASR, fully on-device)
+  //
+  // Recognition runs in a Web Worker with the bundled TinyASR
+  // WebAssembly engine (Apache-2.0, see LICENSE-tinyasr.txt served
+  // next to it); audio never leaves the device and is never sent to
+  // the devagent server. Only the model files are fetched, once and
+  // after explicit consent, directly from Hugging Face by the
+  // browser; they are gunzipped, verified by unpacked size and
+  // SHA-256, and kept unpacked in Cache Storage so later visits skip
+  // the ~37.8 MB download. Click the mic to start, click again to
+  // stop (60 s cap); the live transcript is appended to the existing
+  // draft in the composer for editing and is never auto-sent.
+  // ------------------------------------------------------------------
+
+  const SPEECH_MODELS = [
+    {
+      key: "fa",
+      file: "fa.tzf.gz",
+      url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/fa.tzf.gz",
+      gzSize: 35815690,
+      size: 40114515,
+      sha256: "a80a02ad9ebf8d07b44ab748f7117a76406dab060b4db24d919095e4aab18d8e",
+    },
+    {
+      key: "vad",
+      file: "silero_vad.onnx.gz",
+      url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz",
+      gzSize: 1936861,
+      size: 2204103,
+      sha256: "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+    },
+  ];
+  const SPEECH_TOTAL_GZ = SPEECH_MODELS.reduce((sum, m) => sum + m.gzSize, 0);
+  const SPEECH_CACHE_NAME = "devagent-speech-models-v1";
+  const VOICE_MAX_SECONDS = 60;
+
+  class VoiceError extends Error {
+    constructor(kind, message) {
+      super(message);
+      this.kind = kind;
+    }
+  }
+
+  const VOICE_ERROR_MESSAGES = {
+    unsupported: "این مرورگر ورودی صوتی روی دستگاه را پشتیبانی نمی‌کند؛ مرورگر تازه‌تری امتحان کنید.",
+    permissionDenied: "دسترسی به میکروفون داده نشد؛ اجازهٔ میکروفون را در مرورگر فعال کنید.",
+    recordingFailed: "شروع ضبط صدا ممکن نشد؛ میکروفون را بررسی کنید.",
+    downloadFailed: "دانلود مدل صوتی از Hugging Face ناموفق بود؛ اتصال اینترنت را بررسی و دوباره تلاش کنید.",
+    verifyFailed: "فایل مدل دانلودشده سالم نبود (حجم یا هش آن درست نیست)؛ دوباره تلاش کنید.",
+    transcriptionFailed: "تبدیل صدا به متن ناموفق بود؛ دوباره تلاش کنید.",
+  };
+
+  function voiceSupported() {
+    return window.isSecureContext
+      && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
+      && typeof WebAssembly === "object"
+      && typeof Worker === "function"
+      && typeof DecompressionStream === "function"
+      && !!(window.crypto && crypto.subtle);
+  }
+
+  const speechCacheKey = (m) => `/speech-models/${m.file}.unpacked`;
+
+  async function readCachedSpeechModel(m) {
+    if (!("caches" in window)) return null;
+    try {
+      const cache = await caches.open(SPEECH_CACHE_NAME);
+      const hit = await cache.match(speechCacheKey(m));
+      if (!hit) return null;
+      const buf = await hit.arrayBuffer();
+      return buf.byteLength === m.size ? buf : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function storeCachedSpeechModel(m, buf) {
+    if (!("caches" in window)) return;
+    try {
+      const cache = await caches.open(SPEECH_CACHE_NAME);
+      await cache.put(speechCacheKey(m), new Response(buf, {
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Devagent-Unpacked-Size": String(m.size),
+        },
+      }));
+      if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persist().catch(() => {});
+      }
+    } catch (_) {
+      /* Cache is an optimization; a full or blocked store must not
+         fail voice input for this session. */
+    }
+  }
+
+  /* True when both unpacked models are already in Cache Storage.
+     Checks the stored size header only, without reading ~42 MB. */
+  async function speechModelsCached() {
+    if (!("caches" in window)) return false;
+    try {
+      const cache = await caches.open(SPEECH_CACHE_NAME);
+      for (const m of SPEECH_MODELS) {
+        const hit = await cache.match(speechCacheKey(m));
+        if (!hit) return false;
+        if (hit.headers.get("X-Devagent-Unpacked-Size") !== String(m.size)) {
+          return false;
+        }
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function sha256Hex(buf) {
+    const digest = await crypto.subtle.digest("SHA-256", buf);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  async function gunzipSpeechModel(buf) {
+    if (typeof DecompressionStream !== "function") {
+      throw new VoiceError("unsupported", "DecompressionStream unavailable");
+    }
+    try {
+      const stream = new Blob([buf]).stream()
+        .pipeThrough(new DecompressionStream("gzip"));
+      return await new Response(stream).arrayBuffer();
+    } catch (err) {
+      throw new VoiceError("verifyFailed", String((err && err.message) || err));
+    }
+  }
+
+  /* Download (or read from cache) both models from Hugging Face.
+     onProgress(fraction 0..1) reports gzipped bytes across both
+     files. Returns { fa, vad } unpacked, hash-verified buffers. */
+  async function ensureSpeechModels(onProgress, signal) {
+    const out = {};
+    let downloaded = 0;
+    for (const m of SPEECH_MODELS) {
+      const cached = await readCachedSpeechModel(m);
+      if (cached) {
+        out[m.key] = cached;
+        downloaded += m.gzSize;
+        onProgress(Math.min(1, downloaded / SPEECH_TOTAL_GZ));
+        continue;
+      }
+      let res;
+      try {
+        res = await fetch(m.url, { signal });
+      } catch (err) {
+        throw new VoiceError("downloadFailed",
+          String((err && err.message) || err));
+      }
+      if (!res.ok || !res.body) {
+        throw new VoiceError("downloadFailed", `${m.file}: ${res.status}`);
+      }
+      const reader = res.body.getReader();
+      const parts = [];
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          parts.push(value);
+          downloaded += value.length;
+          onProgress(Math.min(1, downloaded / SPEECH_TOTAL_GZ));
+        }
+      } catch (err) {
+        throw new VoiceError("downloadFailed",
+          String((err && err.message) || err));
+      }
+      const gz = await new Blob(parts).arrayBuffer();
+      /* A transparently decompressed body arrives already unpacked;
+         the size + hash check below still decides. */
+      const buf = gz.byteLength === m.size ? gz : await gunzipSpeechModel(gz);
+      if (buf.byteLength !== m.size || (await sha256Hex(buf)) !== m.sha256) {
+        throw new VoiceError("verifyFailed", `${m.file}: size/hash mismatch`);
+      }
+      await storeCachedSpeechModel(m, buf);
+      out[m.key] = buf;
+    }
+    return out;
+  }
+
+  async function fetchSpeechWasm() {
+    // Relaxed-SIMD build where the browser validates it, else SIMD128.
+    let fetched = false;
+    for (const name of ["tinyasr-relaxed.wasm", "tinyasr.wasm"]) {
+      try {
+        const res = await fetch(`/static/${name}`);
+        if (!res.ok) continue;
+        fetched = true;
+        const buf = await res.arrayBuffer();
+        if (WebAssembly.validate(buf)) return buf;
+      } catch (_) { /* try the next build */ }
+    }
+    throw new VoiceError(fetched ? "unsupported" : "transcriptionFailed",
+      "WebAssembly speech engine unavailable");
+  }
+
+  /* Microphone at the device rate, resampled to 16 kHz mono float32
+     in an AudioWorklet (a 16 kHz AudioContext on a 48 kHz input gives
+     silence on some setups). ScriptProcessor fallback for browsers
+     without worklets. Raw audio: no echo cancellation, noise
+     suppression or gain control; the model expects raw audio. */
+  async function openVoiceMic(onChunk) {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    });
+    const ctx = new AudioContext();
+    try {
+      const src = ctx.createMediaStreamSource(stream);
+      let node;
+      if (ctx.audioWorklet) {
+        const proc = `class P extends AudioWorkletProcessor{constructor(){super();this.r=sampleRate/16000;this.t=0;this.p=0;this.q=0;this.o=[]}
+process(i){const c=i[0][0];if(!c)return true;const r=this.r,n=c.length,x=new Float32Array(n);
+for(let j=0;j<n;j++){const a=j>0?c[j-1]:this.p,b=c[j],d=j+1<n?c[j+1]:c[j];x[j]=r>=2?(a+b+d)/3:b}
+let t=this.t;while(t<n-1){const k=Math.floor(t),f=t-k,a=k<0?this.q:x[k];this.o.push(a+(x[k+1]-a)*f);t+=r}
+this.t=t-n;this.p=c[n-1];this.q=x[n-1];
+if(this.o.length>=640){const o=Float32Array.from(this.o);this.o=[];this.port.postMessage(o,[o.buffer])}return true}}
+registerProcessor("devagent-pcm",P)`;
+        await ctx.audioWorklet.addModule(
+          URL.createObjectURL(new Blob([proc], { type: "text/javascript" })));
+        node = new AudioWorkletNode(ctx, "devagent-pcm");
+        node.port.onmessage = (ev) => onChunk(ev.data);
+        src.connect(node);
+      } else {
+        node = ctx.createScriptProcessor(4096, 1, 1);
+        const ratio = ctx.sampleRate / 16000;
+        node.onaudioprocess = (ev) => {
+          const c = ev.inputBuffer.getChannelData(0);
+          const out = new Float32Array(Math.floor(c.length / ratio));
+          for (let i = 0; i < out.length; i++) {
+            out[i] = c[Math.floor(i * ratio)];
+          }
+          onChunk(out);
+        };
+        src.connect(node);
+        node.connect(ctx.destination);
+      }
+      if (ctx.state === "suspended") await ctx.resume();
+      return { stream, ctx, node };
+    } catch (err) {
+      stream.getTracks().forEach((t) => t.stop());
+      ctx.close().catch(() => {});
+      throw err;
+    }
+  }
+
+  const voiceWordsText = (words) => (words || [])
+    .map((w, i) => (w.text === "\n" || w.text === "\n\n"
+      ? " " : (i && !w.join ? " " : "") + w.text))
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  function currentVoiceText() {
+    return voiceWordsText(
+      [...voice.committed, ...voice.open, ...voice.tail]);
+  }
+
+  /* Put the transcript after the draft that was there when recording
+     started. Editable in place; never sent automatically. */
+  function applyVoiceText(final) {
+    const spoken = currentVoiceText();
+    if (!spoken) {
+      if (final) els.promptInput.value = voice.baseText;
+      return;
+    }
+    const base = voice.baseText.trim();
+    els.promptInput.value = base ? `${base} ${spoken}` : spoken;
+    autoResize();
+    updateComposer();
+  }
+
+  function setVoiceStatus(message) {
+    if (!els.voiceStatus) return;
+    els.voiceStatus.hidden = !message;
+    els.voiceStatus.textContent = message || "";
+  }
+
+  function formatVoiceElapsed(seconds) {
+    const m = Math.floor(seconds / 60);
+    const sec = String(seconds % 60).padStart(2, "0");
+    return faDigits(`${m}:${sec}`);
+  }
+
+  function renderVoiceUi() {
+    const recording = voice.status === "recording";
+    if (els.micBtn) {
+      els.micBtn.classList.toggle("is-recording", recording);
+      els.micBtn.classList.toggle("is-preparing",
+        voice.status === "preparing" || voice.status === "transcribing");
+      els.micBtn.setAttribute("aria-pressed", recording ? "true" : "false");
+      els.micBtn.title = recording
+        ? "توقف ضبط صدا"
+        : (voice.worker || voice.modelReady)
+          ? "ورودی صوتی فارسی (روی دستگاه)"
+          : "ورودی صوتی فارسی (دانلود مدل در بار اول)";
+    }
+    if (voice.status === "preparing") {
+      setVoiceStatus(voice.downloading
+        ? `در حال دانلود مدل صوتی… ${faDigits(Math.round(voice.progress * 100))}٪`
+        : "در حال آماده‌سازی مدل صوتی…");
+    } else if (recording) {
+      setVoiceStatus(
+        `در حال شنیدن… ${formatVoiceElapsed(voice.elapsed)} — برای توقف دوباره بزنید.`);
+    } else if (voice.status === "transcribing") {
+      setVoiceStatus("در حال تبدیل صدا به متن…");
+    } else if (voice.status === "error") {
+      setVoiceStatus(voice.errorMessage);
+    } else {
+      setVoiceStatus("");
+    }
+    if (els.confirmVoiceDownloadBtn) {
+      els.confirmVoiceDownloadBtn.disabled = voice.status === "preparing";
+    }
+    if (els.deleteVoiceModelBtn && !els.deleteVoiceModelBtn.hidden) {
+      els.deleteVoiceModelBtn.disabled = ["preparing", "recording",
+        "transcribing"].includes(voice.status);
+    }
+  }
+
+  function setVoiceProgress(fraction) {
+    voice.progress = fraction;
+    voice.downloading = true;
+    const percent = Math.round(fraction * 100);
+    if (els.voiceDownloadProgress) els.voiceDownloadProgress.value = percent;
+    if (els.voiceDownloadPercent) {
+      els.voiceDownloadPercent.textContent = `${faDigits(percent)}٪`;
+    }
+    if (voice.status === "preparing") renderVoiceUi();
+  }
+
+  function cleanupVoiceMic() {
+    voice.timers.forEach((t) => {
+      clearInterval(t);
+      clearTimeout(t);
+    });
+    voice.timers = [];
+    const mic = voice.mic;
+    voice.mic = null;
+    if (mic) {
+      mic.stream.getTracks().forEach((t) => t.stop());
+      if (mic.node && mic.node.disconnect) {
+        try { mic.node.disconnect(); } catch (_) { /* already gone */ }
+      }
+      mic.ctx.close().catch(() => {});
+    }
+  }
+
+  function failVoice(kind) {
+    cleanupVoiceMic();
+    const session = voice.session;
+    if (session) {
+      voice.sessionSeq += 1;
+      voice.session = 0;
+      if (voice.worker) {
+        voice.worker.postMessage({ type: "stop", session });
+      }
+    }
+    voice.status = "error";
+    voice.errorMessage = VOICE_ERROR_MESSAGES[kind]
+      || VOICE_ERROR_MESSAGES.transcriptionFailed;
+    if (els.voiceConsentDialog && els.voiceConsentDialog.open
+        && els.voiceConsentError) {
+      els.voiceConsentError.hidden = false;
+      els.voiceConsentError.textContent = voice.errorMessage;
+      if (els.confirmVoiceDownloadBtn) {
+        els.confirmVoiceDownloadBtn.textContent = "تلاش دوباره";
+      }
+    }
+    renderVoiceUi();
+    updateComposer();
+  }
+
+  /* Drop the current session without delivering its transcript: the
+     composer was sent while recording or preparing, so late events
+     must not put the sent text back. */
+  function discardVoiceSession() {
+    const session = voice.session;
+    voice.sessionSeq += 1;
+    voice.session = 0;
+    voice.committed = [];
+    voice.open = [];
+    voice.tail = [];
+    cleanupVoiceMic();
+    if (voice.abortController) voice.abortController.abort();
+    if (session && voice.worker) {
+      voice.worker.postMessage({ type: "stop", session });
+    }
+    if (["recording", "transcribing", "preparing", "awaitingConsent"]
+        .includes(voice.status)) {
+      voice.status = "idle";
+      voice.errorMessage = "";
+    }
+    renderVoiceUi();
+    updateComposer();
+  }
+
+  function handleVoiceWorkerMessage(ev) {
+    const m = ev.data || {};
+    /* Late events from a discarded session are dropped. */
+    if (m.session !== undefined && m.session !== voice.session) return;
+    if (m.type === "events") {
+      for (const e of m.ev || []) {
+        if (e.type === "commit") {
+          voice.committed.push(...(e.words || []));
+          voice.open = [];
+          voice.tail = [];
+        } else if (e.type === "replace") {
+          voice.committed = [...(e.words || [])];
+          voice.open = [];
+          voice.tail = [];
+        } else if (e.type === "partial") {
+          voice.open = e.open || [];
+          voice.tail = e.tail || [];
+        }
+      }
+      if (voice.status === "recording") applyVoiceText(false);
+    } else if (m.type === "stopped") {
+      voice.session = 0;
+      voice.status = "idle";
+      voice.errorMessage = "";
+      /* No speech heard is not an error: the draft stays as it was. */
+      applyVoiceText(true);
+      renderVoiceUi();
+      updateComposer();
+      if (canSend()) els.promptInput.focus();
+    } else if (m.type === "error") {
+      failVoice("transcriptionFailed");
+    }
+  }
+
+  async function initVoiceWorker(models, wasm) {
+    let worker;
+    try {
+      worker = new Worker("/static/tinyasr.worker.js");
+    } catch (err) {
+      throw new VoiceError("transcriptionFailed",
+        String((err && err.message) || err));
+    }
+    voice.worker = worker;
+    try {
+      await new Promise((resolve, reject) => {
+        const onMsg = (ev) => {
+          if (ev.data.type === "ready") {
+            worker.postMessage({ type: "model", buf: models.fa },
+              [models.fa]);
+          } else if (ev.data.type === "loaded") {
+            worker.removeEventListener("message", onMsg);
+            resolve();
+          } else if (ev.data.type === "error") {
+            worker.removeEventListener("message", onMsg);
+            reject(new VoiceError("transcriptionFailed",
+              String(ev.data.text || "speech model failed to load")));
+          }
+        };
+        worker.addEventListener("message", onMsg);
+        worker.onerror = () => {
+          worker.removeEventListener("message", onMsg);
+          reject(new VoiceError("transcriptionFailed",
+            "speech worker failed to start"));
+        };
+        worker.postMessage({ type: "init", wasm, vad: models.vad },
+          [wasm, models.vad]);
+      });
+    } catch (err) {
+      worker.terminate();
+      if (voice.worker === worker) voice.worker = null;
+      throw err;
+    }
+    worker.onmessage = handleVoiceWorkerMessage;
+    worker.onerror = () => {
+      if (["recording", "transcribing", "preparing"].includes(voice.status)) {
+        failVoice("transcriptionFailed");
+      }
+    };
+  }
+
+  function stopVoiceRecording() {
+    if (voice.status !== "recording") return;
+    voice.status = "transcribing";
+    cleanupVoiceMic();
+    renderVoiceUi();
+    updateComposer();
+    if (voice.worker) {
+      voice.worker.postMessage({ type: "stop", session: voice.session });
+    } else {
+      voice.session = 0;
+      voice.status = "idle";
+      renderVoiceUi();
+    }
+  }
+
+  async function startVoiceRecording() {
+    const worker = voice.worker;
+    const session = voice.sessionSeq + 1;
+    voice.sessionSeq = session;
+    voice.session = session;
+    voice.committed = [];
+    voice.open = [];
+    voice.tail = [];
+    let mic;
+    try {
+      mic = await openVoiceMic((x) => {
+        if (voice.session !== session) return;
+        worker.postMessage({ type: "audio", x, session }, [x.buffer]);
+      });
+    } catch (err) {
+      if (voice.session === session) {
+        failVoice(err && (err.name === "NotAllowedError"
+          || err.name === "SecurityError")
+          ? "permissionDenied" : "recordingFailed");
+      }
+      return;
+    }
+    /* Discarded while the mic was opening: do not start. */
+    if (voice.session !== session) {
+      mic.stream.getTracks().forEach((t) => t.stop());
+      mic.ctx.close().catch(() => {});
+      return;
+    }
+    voice.mic = mic;
+    voice.baseText = els.promptInput.value;
+    worker.postMessage({ type: "start", session });
+    voice.status = "recording";
+    voice.elapsed = 0;
+    voice.errorMessage = "";
+    renderVoiceUi();
+    updateComposer();
+    const started = Date.now();
+    voice.timers = [
+      setInterval(() => {
+        voice.elapsed = Math.floor((Date.now() - started) / 1000);
+        renderVoiceUi();
+      }, 500),
+      setTimeout(stopVoiceRecording, VOICE_MAX_SECONDS * 1000),
+    ];
+    els.promptInput.focus();
+  }
+
+  async function prepareVoice() {
+    const generation = voice.sessionSeq;
+    voice.status = "preparing";
+    voice.progress = 0;
+    voice.downloading = false;
+    voice.errorMessage = "";
+    renderVoiceUi();
+    updateComposer();
+    const controller = new AbortController();
+    voice.abortController = controller;
+    try {
+      if (!voice.worker) {
+        const [models, wasm] = await Promise.all([
+          ensureSpeechModels(setVoiceProgress, controller.signal),
+          fetchSpeechWasm(),
+        ]);
+        voice.modelReady = true;
+        /* Discarded (composer sent / download cancelled) while
+           preparing: do not start recording. The downloaded model
+           stays cached for the next attempt. */
+        if (generation !== voice.sessionSeq) return;
+        await initVoiceWorker(models, wasm);
+        if (generation !== voice.sessionSeq) return;
+      }
+      closeVoiceConsentDialog();
+      refreshVoiceModelStatus();
+      await startVoiceRecording();
+    } catch (err) {
+      if (generation !== voice.sessionSeq) return;
+      failVoice(err instanceof VoiceError ? err.kind : "downloadFailed");
+    } finally {
+      if (voice.abortController === controller) {
+        voice.abortController = null;
+      }
+      renderVoiceUi();
+    }
+  }
+
+  function openVoiceConsentDialog() {
+    if (els.voiceDownloadProgressWrap) {
+      els.voiceDownloadProgressWrap.hidden = true;
+    }
+    if (els.voiceDownloadProgress) els.voiceDownloadProgress.value = 0;
+    if (els.voiceDownloadPercent) {
+      els.voiceDownloadPercent.textContent = "۰٪";
+    }
+    if (els.voiceConsentError) els.voiceConsentError.hidden = true;
+    if (els.confirmVoiceDownloadBtn) {
+      els.confirmVoiceDownloadBtn.disabled = false;
+      els.confirmVoiceDownloadBtn.textContent = "دانلود مدل و شروع ضبط";
+    }
+    openDialog(els.voiceConsentDialog);
+    if (els.confirmVoiceDownloadBtn) els.confirmVoiceDownloadBtn.focus();
+  }
+
+  function closeVoiceConsentDialog() {
+    closeDialog(els.voiceConsentDialog);
+  }
+
+  function dismissVoiceConsent() {
+    if (voice.status === "preparing") discardVoiceSession();
+    closeVoiceConsentDialog();
+    if (voice.status === "awaitingConsent") {
+      voice.status = "idle";
+      renderVoiceUi();
+    }
+  }
+
+  function confirmVoiceDownload() {
+    if (voice.status === "preparing" || voice.status === "recording"
+        || voice.status === "transcribing") return;
+    if (els.voiceDownloadProgressWrap) {
+      els.voiceDownloadProgressWrap.hidden = false;
+    }
+    if (els.voiceConsentError) els.voiceConsentError.hidden = true;
+    setVoiceProgress(0);
+    prepareVoice();
+  }
+
+  /* Mic button: idle/error -> consent (first download) or straight
+     to recording; recording -> stop and transcribe. */
+  async function toggleVoiceInput() {
+    if (!voiceSupported()) {
+      failVoice("unsupported");
+      return;
+    }
+    if (voice.status === "recording") {
+      stopVoiceRecording();
+      return;
+    }
+    if (["preparing", "transcribing", "awaitingConsent"]
+        .includes(voice.status)) return;
+    voice.errorMessage = "";
+    if (voice.worker || voice.modelReady) {
+      prepareVoice();
+      return;
+    }
+    voice.status = "preparing";
+    renderVoiceUi();
+    const ready = await speechModelsCached().catch(() => false);
+    if (voice.status !== "preparing") return; // discarded meanwhile
+    voice.modelReady = ready;
+    if (ready) {
+      prepareVoice();
+    } else {
+      voice.status = "awaitingConsent";
+      renderVoiceUi();
+      openVoiceConsentDialog();
+    }
+  }
+
+  let voiceStatusSeq = 0;
+  async function refreshVoiceModelStatus() {
+    const seq = voiceStatusSeq + 1;
+    voiceStatusSeq = seq;
+    if (!("caches" in window)) {
+      if (els.voiceModelStatus) {
+        els.voiceModelStatus.textContent =
+          "وضعیت مدل صوتی: کش مرورگر در دسترس نیست؛ مدل در هر بازدید دوباره دانلود می‌شود.";
+      }
+      if (els.deleteVoiceModelBtn) els.deleteVoiceModelBtn.hidden = true;
+      return;
+    }
+    const ready = await speechModelsCached().catch(() => false);
+    if (seq !== voiceStatusSeq) return;
+    voice.modelReady = ready;
+    if (els.voiceModelStatus) {
+      els.voiceModelStatus.textContent = ready
+        ? "وضعیت مدل صوتی: دانلود شده و در کش مرورگر است؛ ضبط بدون دانلود شروع می‌شود."
+        : "وضعیت مدل صوتی: هنوز دانلود نشده؛ بار اول با تأیید شما حدود ۳۷٫۸ مگابایت از Hugging Face دانلود می‌شود.";
+    }
+    if (els.deleteVoiceModelBtn) els.deleteVoiceModelBtn.hidden = !ready;
+    renderVoiceUi();
+  }
+
+  async function deleteVoiceModel() {
+    if (["preparing", "recording", "transcribing"].includes(voice.status)) {
+      return;
+    }
+    try {
+      if ("caches" in window) await caches.delete(SPEECH_CACHE_NAME);
+    } catch (_) { /* status refresh below reports what remains */ }
+    voice.modelReady = false;
+    await refreshVoiceModelStatus();
+    toast("مدل صوتی از کش مرورگر حذف شد؛ در بازدید بعدی دوباره دانلود می‌شود.",
+      "info");
+  }
+
   function bindEvents() {
     els.themeBtn.addEventListener("click", toggleTheme);
     els.helpBtn.addEventListener("click", openHelp);
@@ -3935,97 +4650,35 @@
       });
     }
 
-
-  // ---- Persian voice input (browser speech recognition) ----
-  // Zero-download: uses the browser's SpeechRecognition when present.
-  // Depending on the browser, audio may be sent to the browser vendor's
-  // speech service; it is not guaranteed to stay on the device. No audio
-  // is sent to the devagent server. The transcript lands in the composer
-  // for editing and is never auto-sent.
-
-  function setVoiceStatus(message) {
-    if (!els.voiceStatus) return;
-    els.voiceStatus.hidden = !message;
-    els.voiceStatus.textContent = message || "";
-  }
-
-  function setVoiceRecording(on) {
-    voice.recording = on;
-    if (els.micBtn) {
-      els.micBtn.classList.toggle("is-recording", on);
-      els.micBtn.setAttribute("aria-pressed", on ? "true" : "false");
-      els.micBtn.title = on ? "توقف ضبط صدا" : "ورودی صوتی فارسی";
-    }
-    setVoiceStatus(on ? "در حال شنیدن… برای توقف دوباره بزنید." : "");
-  }
-
-  function voiceErrorMessage(code) {
-    const messages = {
-      "not-allowed": "دسترسی به میکروفون داده نشد.",
-      "service-not-allowed": "سرویس تشخیص گفتار مرورگر اجازه نداد.",
-      "no-speech": "صدایی شنیده نشد؛ دوباره تلاش کنید.",
-      "audio-capture": "میکروفونی پیدا نشد.",
-      "network": "تشخیص گفتار مرورگر به شبکه نیاز داشت و نرسید.",
-      "language-not-supported": "مرورگر این زبان را برای تشخیص گفتار پشتیبانی نمی‌کند.",
-      "aborted": "",
-    };
-    return messages[code] !== undefined ? messages[code]
-      : "تشخیص گفتار ناموفق بود.";
-  }
-
-  function toggleVoiceInput() {
-    if (voice.recording && voice.recognition) {
-      voice.recognition.stop();
-      return;
-    }
-    const Recognition = window.SpeechRecognition
-      || window.webkitSpeechRecognition;
-    if (!Recognition) {
-      setVoiceStatus("این مرورگر تشخیص گفتار ندارد؛ در کروم یا اج امتحان کنید.");
-      return;
-    }
-    const recognition = new Recognition();
-    recognition.lang = (state.settings && state.settings.voice_language)
-      || "fa-IR";
-    recognition.interimResults = true;
-    recognition.continuous = true;
-    voice.baseText = els.promptInput.value;
-    let finalText = "";
-    recognition.onresult = (event) => {
-      let interim = "";
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const result = event.results[i];
-        if (result.isFinal) finalText += result[0].transcript;
-        else interim += result[0].transcript;
-      }
-      const spoken = (finalText + interim).trim();
-      const base = voice.baseText.trim();
-      els.promptInput.value = base && spoken
-        ? base + " " + spoken : base + spoken;
-      autoResize();
-    };
-    recognition.onerror = (event) => {
-      const message = voiceErrorMessage(event.error);
-      setVoiceRecording(false);
-      if (message) setVoiceStatus(message);
-    };
-    recognition.onend = () => {
-      voice.recognition = null;
-      setVoiceRecording(false);
-      els.promptInput.focus();
-    };
-    voice.recognition = recognition;
-    try {
-      recognition.start();
-      setVoiceRecording(true);
-    } catch (err) {
-      voice.recognition = null;
-      setVoiceStatus("شروع ضبط صدا ممکن نشد.");
-    }
-  }
-
     if (els.micBtn) {
       els.micBtn.addEventListener("click", toggleVoiceInput);
+    }
+    if (els.confirmVoiceDownloadBtn) {
+      els.confirmVoiceDownloadBtn.addEventListener("click",
+        confirmVoiceDownload);
+    }
+    if (els.cancelVoiceConsentBtn) {
+      els.cancelVoiceConsentBtn.addEventListener("click",
+        dismissVoiceConsent);
+    }
+    if (els.closeVoiceConsentBtn) {
+      els.closeVoiceConsentBtn.addEventListener("click",
+        dismissVoiceConsent);
+    }
+    if (els.voiceConsentDialog) {
+      els.voiceConsentDialog.addEventListener("cancel", () => {
+        if (voice.status === "preparing") discardVoiceSession();
+        if (voice.status === "awaitingConsent") {
+          voice.status = "idle";
+          renderVoiceUi();
+        }
+      });
+      els.voiceConsentDialog.addEventListener("click", (e) => {
+        if (e.target === els.voiceConsentDialog) dismissVoiceConsent();
+      });
+    }
+    if (els.deleteVoiceModelBtn) {
+      els.deleteVoiceModelBtn.addEventListener("click", deleteVoiceModel);
     }
     if (els.attachBtn && els.fileInput) {
       els.attachBtn.addEventListener("click", () => els.fileInput.click());
@@ -4180,5 +4833,6 @@
   window.setInterval(refreshBackground, 3000);
   updateSettingsButtons();
   updateComposer();
+  refreshVoiceModelStatus();
   connect();
 })();

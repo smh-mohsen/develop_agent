@@ -30,8 +30,6 @@ DEFAULT_MAX_PARALLEL_SUBAGENTS = 4
 MIN_MAX_PARALLEL_SUBAGENTS = 1
 MAX_MAX_PARALLEL_SUBAGENTS = 10
 PROMPT_TEMPLATES_KEY = "prompt_templates"
-VOICE_LANGUAGE_KEY = "voice_language"
-DEFAULT_VOICE_LANGUAGE = "fa-IR"
 
 
 def default_state_dir():
@@ -224,23 +222,6 @@ def validate_max_parallel_subagents(value):
     return value
 
 
-def validate_voice_language(value):
-    """BCP-47-ish language tag for browser speech recognition."""
-    if not isinstance(value, str):
-        raise ValueError("زبان ورودی صوتی معتبر نیست.")
-    value = value.strip()
-    if not re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*", value):
-        raise ValueError("زبان ورودی صوتی معتبر نیست؛ نمونه: fa-IR")
-    return value
-
-
-def _normalise_voice_language(value):
-    try:
-        return validate_voice_language(value)
-    except ValueError:
-        return DEFAULT_VOICE_LANGUAGE
-
-
 def _normalise_max_parallel_subagents(value):
     try:
         return validate_max_parallel_subagents(value)
@@ -293,8 +274,6 @@ def load_settings(state_dir):
         data.get(MAX_PARALLEL_SUBAGENTS_KEY))
     out[PROMPT_TEMPLATES_KEY] = _normalise_prompt_templates(
         data.get(PROMPT_TEMPLATES_KEY))
-    out[VOICE_LANGUAGE_KEY] = _normalise_voice_language(
-        data.get(VOICE_LANGUAGE_KEY))
     return out
 
 
@@ -357,12 +336,6 @@ def save_settings(state_dir, settings, _apply_legacy=True):
                 and value >= 0:
             clean[key] = float(value)
     clean[MAX_PARALLEL_SUBAGENTS_KEY] = max_parallel_subagents
-    if VOICE_LANGUAGE_KEY in settings:
-        clean[VOICE_LANGUAGE_KEY] = validate_voice_language(
-            settings[VOICE_LANGUAGE_KEY])
-    else:
-        clean[VOICE_LANGUAGE_KEY] = load_settings(state_dir)[
-            VOICE_LANGUAGE_KEY]
     if PROMPT_TEMPLATES_KEY in settings:
         from . import prompt_templates
         templates = prompt_templates.validate_user_templates(
@@ -457,16 +430,12 @@ def set_max_parallel_subagents(state_dir, value):
     return save_settings(state_dir, settings, _apply_legacy=False)
 
 
-def set_general_settings(state_dir, max_parallel_subagents=None,
-                         voice_language=None):
+def set_general_settings(state_dir, max_parallel_subagents=None):
     """Save general settings fields that were provided."""
     settings = load_settings(state_dir)
     if max_parallel_subagents is not None:
         settings[MAX_PARALLEL_SUBAGENTS_KEY] = \
             validate_max_parallel_subagents(max_parallel_subagents)
-    if voice_language is not None:
-        settings[VOICE_LANGUAGE_KEY] = validate_voice_language(
-            voice_language)
     return save_settings(state_dir, settings, _apply_legacy=False)
 
 

@@ -3988,3 +3988,61 @@ body:not(.sidebar-left-collapsed) .left-edge-tab.is-active {
   color: var(--ink-soft);
   white-space: nowrap;
 }
+.mic-btn.is-preparing {
+  color: var(--accent);
+  border-color: var(--accent);
+  animation: mic-pulse 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic-btn.is-preparing { animation: none; }
+}
+
+/* On-device voice model: consent dialog, download progress, settings */
+.voice-download {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.voice-download-bar {
+  flex: 1;
+  height: 10px;
+  appearance: none;
+}
+.voice-download-bar::-webkit-progress-bar {
+  background: var(--surface-3);
+  border-radius: 999px;
+}
+.voice-download-bar::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+.voice-download-bar::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: 999px;
+}
+.voice-download-percent {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+  min-width: 3ch;
+  text-align: end;
+}
+.voice-settings {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.voice-model-status {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.9;
+  color: var(--ink-soft);
+}
+.voice-model-delete {
+  border-color: var(--line-strong);
+  color: var(--ink-soft);
+}
+.voice-model-delete:hover:not(:disabled) {
+  background: var(--surface-3);
+}

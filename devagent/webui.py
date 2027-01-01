@@ -48,6 +48,8 @@ STATIC_TYPES = {
     ".woff2": "font/woff2",
     ".txt": "text/plain; charset=utf-8",
     ".html": "text/html; charset=utf-8",
+    # TinyASR speech engine builds served from web/ (see app.js).
+    ".wasm": "application/wasm",
 }
 DEFAULT_CHAT_TITLE = "گفتگوی جدید"
 MAX_TIMELINE_OUTPUT = 16000
@@ -301,8 +303,6 @@ class AgentSession:
                 "max_parallel_subagents",
                 webstore.DEFAULT_MAX_PARALLEL_SUBAGENTS),
             "prompt_templates": saved.get("prompt_templates") or [],
-            "voice_language": saved.get(
-                "voice_language", webstore.DEFAULT_VOICE_LANGUAGE),
         }
 
     def _apply_active_provider_locked(self, saved):
@@ -386,8 +386,7 @@ class AgentSession:
             saved = webstore.set_general_settings(
                 self.state_dir,
                 max_parallel_subagents=data.get(
-                    "max_parallel_subagents"),
-                voice_language=data.get("voice_language"))
+                    "max_parallel_subagents"))
             return self._apply_active_provider_locked(saved)
 
     def _new_chat_locked(self, title=None):
@@ -1521,11 +1520,28 @@ class WebHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
         self._common_headers()
         if ext == ".html":
+            # CSP stays same-origin except for on-device voice input:
+            # - connect-src: the TinyASR model files are fetched by the
+            #   browser directly from Hugging Face (resolve URL on
+            #   huggingface.co, redirected to its LFS/Xet CDN hosts);
+            #   nothing else external is contacted and no audio is sent.
+            # - worker-src 'self' blob:: the recognition worker is a
+            #   same-origin static file; blob: covers the AudioWorklet
+            #   processor module built from a Blob in app.js.
+            # - script-src 'wasm-unsafe-eval' blob:: compiling the
+            #   bundled TinyASR WebAssembly, and the same Blob worklet
+            #   module (worklets fall back to script-src in some
+            #   browsers). No 'unsafe-eval' for plain JS.
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; script-src 'self'; style-src 'self' "
-                "'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
-                "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+                "default-src 'self'; "
+                "script-src 'self' 'wasm-unsafe-eval' blob:; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                "font-src 'self'; "
+                "connect-src 'self' https://huggingface.co "
+                "https://cdn-lfs.huggingface.co https://*.hf.co; "
+                "worker-src 'self' blob:; "
+                "frame-ancestors 'none'; base-uri 'none'; "
                 "form-action 'self'")
         if set_token_cookie and getattr(self.server, "token", None):
             self.send_header(
@@ -1660,17 +1676,6 @@ class WebHandler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             self._send_json(200, session.settings_info())
             return
-        if path == "/api/settings/general":
-            try:
-                result = session.update_general_settings(data)
-            except SessionBusy as e:
-                self._send_error_json(409, "busy", str(e))
-            except ValueError as e:
-                self._send_error_json(400, "bad_settings", str(e))
-            else:
-                self._send_json(200, {"ok": True, **result})
-            return
-
         if path == "/api/project-settings":
             self._send_json(200, session.project_settings_info())
             return
@@ -1934,6 +1939,17 @@ class WebHandler(BaseHTTPRequestHandler):
                     api_key=data.get("api_key"),
                     clear_api_key=clear_flag,
                 )
+            except SessionBusy as e:
+                self._send_error_json(409, "busy", str(e))
+            except ValueError as e:
+                self._send_error_json(400, "bad_settings", str(e))
+            else:
+                self._send_json(200, {"ok": True, **result})
+            return
+
+        if path == "/api/settings/general":
+            try:
+                result = session.update_general_settings(data)
             except SessionBusy as e:
                 self._send_error_json(409, "busy", str(e))
             except ValueError as e:
