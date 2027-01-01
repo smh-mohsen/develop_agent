@@ -1402,6 +1402,17 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     # New records animate in at the top; unseen count badges the strip.
     assert 'id="filesSidebarBadge"' in html
     assert "setCheckpoints" in js and "unseenCheckpointCount" in js
+    # Left sidebar tabs: two rounded pills side by side switching panels.
+    assert 'class="left-tabs"' in html and 'role="tablist"' in html
+    assert 'id="leftTabFiles"' in html and 'id="leftTabBackground"' in html
+    assert 'data-left-tab="files"' in html
+    assert 'data-left-tab="background"' in html
+    assert 'id="leftPanelFiles"' in html and 'id="leftPanelBackground"' in html
+    assert 'id="filesTabBadge"' in html and 'id="backgroundTabBadge"' in html
+    assert ".left-tabs" in css and ".left-tab.is-active" in css
+    assert "border-radius: 999px" in css
+    assert "selectLeftTab" in js and "leftTab" in js
+    assert "filesTabVisible" in js
     assert "is-new" in js and ".checkpoint-item.is-new" in css
     assert "@keyframes checkpoint-in" in css
     assert "clearUnseenCheckpoints" in js

@@ -193,10 +193,16 @@ def test_web_endpoints_and_panel_markup(clean_manager, tmp_path,
     assert "window.setInterval(refreshBackground, 3000)" in js
     # Toast links straight to the panel when the sidebar is collapsed.
     assert "مشاهده پنل" in js and "openBackgroundPanel" in js
+    # Background processes have their own left-sidebar tab with a
+    # running badge; the toast opens that tab directly.
+    assert 'id="leftTabBackground"' in markup
+    assert 'id="backgroundTabBadge"' in markup
+    assert 'selectLeftTab("background")' in js
     assert "toast-action" in js
     with open(webui.STATIC_ROOT + "/app.css", encoding="utf-8") as fh:
         css = fh.read()
     assert ".bg-strip-badge" in css and "@keyframes bg-badge-pulse" in css
+    assert ".left-tab-badge-bg" in css
     assert ".toast-action" in css
 
 
