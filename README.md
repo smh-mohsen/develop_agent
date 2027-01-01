@@ -19,10 +19,10 @@ OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شو�
 ## چه چیزهایی پیاده‌سازی شده؟
 
 **هفتهٔ ۵ — ابزارها و مجوزها**
-- دوازده ابزار با قرارداد سخت‌گیرانه (`additionalProperties: false`): `read_file`،
+- سیزده ابزار با قرارداد سخت‌گیرانه (`additionalProperties: false`): `read_file`،
   `write_file`، `edit_file`، `run_bash`، `background_list`،
   `background_output`، `background_stop`، `glob_files`، `web_fetch`،
-  `web_search`، `task`، `grep_search`
+  `web_search`، `task`، `remember`، `grep_search`
 - خواندن/نوشتن فایل با خط‌شماره، سقف ۲۰۰۰ خط و ۲۵۶ کیلوبایت، و `READ_STATE`
   برای اجبار «اول بخوان، بعد بنویس/ویرایش کن»
 - شش گارد `edit_file`: رشتهٔ یکسان، فایل ناموجود، فایل خوانده‌نشده، تغییر فایل
@@ -132,8 +132,19 @@ OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شو�
   بخش ثابت شامل برنامه‌ریزی پیش از ویرایش، رفتار هنگام رد مجوز، بی‌اعتمادی
   به دستورهای داخل خروجی ابزار و فایل‌ها، راستی‌آزمایی با تست و پاسخ به
   زبان کاربر است
-- خواندن خودکار همهٔ `AGENTS.md`ها از پوشهٔ جاری تا ریشهٔ مخزن؛ نزدیک‌ترین فایل
-  آخر می‌آید و سقف نرم ۴۰٬۰۰۰ کاراکتر هشدار می‌دهد (متن را بی‌صدا نمی‌بُرد)
+- حافظه و دستورهای ثابت: در شروع هر گفتگو و زیرایجنت، به‌ترتیب
+  `~/.devagent/AGENTS.md` (دستورهای کاربر برای همهٔ پروژه‌ها)،
+  `AGENTS.md` و `DEVAGENT.md` ریشهٔ پروژه و `AGENTS.md`های مسیر تا پوشهٔ
+  جاری (نزدیک‌ترین آخر و مقدم بر قبلی‌ها) و یادداشت‌های
+  `.devagent/memory.md` با جداکنندهٔ روشن وارد سیستم‌پرامپت می‌شوند؛
+  فایل ناموجود بی‌صدا رد می‌شود، هر فایل سقف ۲۰٬۰۰۰ و مجموع دستورها
+  سقف ۴۰٬۰۰۰ و یادداشت‌ها سقف ۱۰٬۰۰۰ کاراکتر دارند و بریدن با نشانهٔ
+  صریح در متن معلوم است. ابزار `remember` واقعیت ماندگار را با مجوز
+  کاربر (مثل نوشتن؛ قانون `Remember` و قلاب‌ها رویش کار می‌کنند و در
+  فایل‌های تغییرکردهٔ نوبت ثبت می‌شود) به `.devagent/memory.md` اضافه
+  می‌کند تا در گفتگوهای بعدی خوانده شود؛ در بخش «حافظه» تنظیمات وب
+  وضعیت فایل‌های دستور دیده و یادداشت‌ها ویرایش/حذف می‌شوند و در
+  ترمینال `/memory` همان را نشان می‌دهد
 - `/context`: اندازهٔ دقیق زمینه از مصرف واقعی ارائه‌دهنده (ورودی + خروجی آخرین فراخوانی مدل) و جمع دقیق همهٔ نوبت‌های همان گفتگو؛ پیش از اولین فراخوانی خط تیره نشان داده می‌شود و هیچ برآوردی به‌جای عدد دقیق نمی‌نشیند
 - فشرده‌سازی خودکار پیش از هر فراخوانی مدل، با پرامپت ساخت‌یافته (Goal / Done /
   Current state / Decisions + WHY / Next step)، حفظ سیستم‌پرامپت و دم اخیر تاریخچه با سقف توکن
@@ -165,7 +176,7 @@ OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شو�
 │   ├── web/                     # فرانت‌اند بدون build: index.html, app.css, app.js, favicon.svg
 │   │   └── fonts/               # Vazirmatn و JetBrains Mono (همراه مجوزها)
 │   ├── tools/
-│   │   ├── specs.py             # یازده Tool Spec
+│   │   ├── specs.py             # سیزده Tool Spec
 │   │   ├── fs.py                # read_file, write_file, READ_STATE
 │   │   ├── edit.py              # edit_file با شش گارد
 │   │   ├── shell.py             # run_bash
@@ -175,12 +186,12 @@ OpenAI (مثل OpenAI، OpenRouter، DeepSeek و...) فرستاده می‌شو�
 │   │   └── permissions.py       # classify -> allow / ask / deny
 │   └── context/
 │       ├── system.py            # build_system_prompt
-│       ├── memory.py            # load_project_memory / AGENTS.md
+│       ├── memory.py            # دستورها + یادداشت‌های حافظه
 │       ├── budget.py            # estimate_tokens / /context
 │       ├── compact.py           # compact / maybe_compact
 │       └── prefetch.py          # project_snapshot
 ├── examples/buggy_repo/         # باگ عمدی parse_duration + AGENTS.md + verify.py
-└── tests/                       # ۲۵۵ تست با pytest (مدل شبیه‌سازی‌شده + سرور محلی آزمایشی)
+└── tests/                       # ۲۶۵ تست با pytest (مدل شبیه‌سازی‌شده + سرور محلی آزمایشی)
 ```
 
 ## نصب
@@ -677,7 +688,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-۲۵۵ تست بدون تماس واقعی با API اجرا می‌شوند (پاسخ‌های مدل شبیه‌سازی شده‌اند) و
+۲۶۵ تست بدون تماس واقعی با API اجرا می‌شوند (پاسخ‌های مدل شبیه‌سازی شده‌اند) و
 این‌ها را پوشش می‌دهند: قرارداد ابزارها، همهٔ گاردهای `edit_file`، بریدن و
 timeout شل، الگوهای خطرناک و allowlist، ترتیب `AGENTS.md`، اسمبل سیستم‌پرامپت،
 گزارش `/context`، فشرده‌سازی و مرز امن tool call، pre-fetch، تنظیمات اتصال

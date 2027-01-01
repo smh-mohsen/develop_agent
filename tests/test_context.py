@@ -24,21 +24,23 @@ def test_find_repo_root_and_load_agents_nearest_last(tmp_path, monkeypatch):
     assert memory.find_repo_root(str(nested)) == str(root)
 
     monkeypatch.chdir(nested)
+    monkeypatch.setenv("HOME", str(tmp_path / "nohome"))
     loaded = memory.load_project_memory()
-    assert loaded.startswith("The following are project instructions")
+    assert loaded.startswith("The following are standing instructions")
     assert "override your defaults" in loaded
     # root first, then src, then nearest (db) last
     i_root, i_src, i_db = (loaded.index("ROOT RULE"), loaded.index("SRC RULE"),
                            loaded.index("DB RULE"))
     assert i_root < i_src < i_db
-    assert "# Project instructions (../../AGENTS.md)" in loaded
-    assert "# Project instructions (../AGENTS.md)" in loaded
-    assert "# Project instructions (AGENTS.md)" in loaded
+    assert '<project_instructions source="../../AGENTS.md">' in loaded
+    assert '<project_instructions source="../AGENTS.md">' in loaded
+    assert '<project_instructions source="AGENTS.md">' in loaded
 
 
 def test_load_project_memory_empty_when_no_agents_files(tmp_path, monkeypatch):
     (tmp_path / ".git").mkdir()
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "nohome"))
     assert memory.find_repo_root() == str(tmp_path)
     assert memory.load_project_memory() == ""
 
@@ -51,21 +53,24 @@ def test_load_project_memory_when_cwd_is_the_repo_root(tmp_path, monkeypatch):
     (parent / "AGENTS.md").write_text("PARENT RULE", encoding="utf-8")
     (child / "AGENTS.md").write_text("CHILD RULE", encoding="utf-8")
     monkeypatch.chdir(child)
+    monkeypatch.setenv("HOME", str(tmp_path / "nohome"))
     assert memory.find_repo_root() == str(child)
     loaded = memory.load_project_memory()
     assert "CHILD RULE" in loaded
-    assert "# Project instructions (AGENTS.md)" in loaded
+    assert '<project_instructions source="AGENTS.md">' in loaded
     assert "PARENT RULE" not in loaded
 
 
-def test_project_memory_warns_but_does_not_cut_past_soft_ceiling(tmp_path, monkeypatch):
+def test_project_memory_caps_each_file_with_marker(tmp_path, monkeypatch):
     (tmp_path / ".git").mkdir()
     monkeypatch.chdir(tmp_path)
-    big = "x" * (memory.MAX_MEMORY_CHARS + 5)
+    monkeypatch.setenv("HOME", str(tmp_path / "nohome"))
+    big = "x" * (memory.MAX_FILE_CHARS + 5)
     (tmp_path / "AGENTS.md").write_text(big, encoding="utf-8")
     loaded = memory.load_project_memory()
-    assert f"[warning: {len(big)} chars of project memory - consider trimming]" in loaded
-    assert big in loaded  # warn, don't silently cut
+    assert "[truncated:" in loaded  # capped, but never silently
+    assert big not in loaded
+    assert len(loaded) < memory.MAX_MEMORY_CHARS
 
 
 # --------------------------------------------------------------------------
