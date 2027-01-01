@@ -138,6 +138,19 @@
     addMemoryNoteBtn: $("addMemoryNoteBtn"),
     saveMemoryBtn: $("saveMemoryBtn"),
     memoryError: $("memoryError"),
+    promptTemplatesBtn: $("promptTemplatesBtn"),
+    promptPickerDialog: $("promptPickerDialog"),
+    closePromptPickerBtn: $("closePromptPickerBtn"),
+    promptPickerList: $("promptPickerList"),
+    promptFillForm: $("promptFillForm"),
+    promptFillTitle: $("promptFillTitle"),
+    promptFillFields: $("promptFillFields"),
+    promptFillError: $("promptFillError"),
+    backPromptPickerBtn: $("backPromptPickerBtn"),
+    customPromptList: $("customPromptList"),
+    addPromptTemplateBtn: $("addPromptTemplateBtn"),
+    savePromptTemplatesBtn: $("savePromptTemplatesBtn"),
+    promptTemplatesError: $("promptTemplatesError"),
 
   };
 
@@ -191,6 +204,7 @@
     { name: "/settings", desc: "ارائه‌دهنده‌ها، قوانین مجوز، قلاب‌ها و سرورهای MCP" },
     { name: "/checkpoints", desc: "نمایش فایل‌های تغییرکردهٔ این گفتگو" },
     { name: "/bg", desc: "نمایش فرایندهای پس‌زمینه" },
+    { name: "/prompts", desc: "قالب‌های آمادهٔ پرامپت" },
     { name: "/help", desc: "بازکردن راهنمای دستورها" },
     { name: "/exit", desc: "راهنمای بستن Web UI" },
   ];
@@ -969,6 +983,7 @@
     updateSettingsButtons();
     loadProjectSettings();
     loadMemory();
+    loadPromptTemplates();
     if (typeof els.settingsDialog.showModal === "function") {
       if (!els.settingsDialog.open) els.settingsDialog.showModal();
     } else {
@@ -1363,6 +1378,192 @@
     } catch (err) {
       showMemoryError(err.message || "ذخیرهٔ حافظه ناموفق بود.");
     }
+  }
+
+
+  // ------------------------------------------------------------------
+  // Prompt templates (built-in + user templates in shared settings)
+
+  let promptTemplatesCache = { builtin: [], custom: [] };
+  let selectedPromptTemplate = null;
+
+  function showPromptTemplatesError(message) {
+    if (!els.promptTemplatesError) return;
+    els.promptTemplatesError.hidden = !message;
+    els.promptTemplatesError.textContent = message || "";
+  }
+
+  function addCustomPromptRow(template) {
+    if (!els.customPromptList) return;
+    const row = div("prompt-template-row");
+    row.dataset.templateId = (template && template.id) || "";
+    const title = document.createElement("input");
+    title.type = "text";
+    title.className = "prompt-template-title";
+    title.maxLength = 80;
+    title.placeholder = "عنوان قالب";
+    title.value = (template && template.title) || "";
+    const desc = document.createElement("input");
+    desc.type = "text";
+    desc.className = "prompt-template-desc";
+    desc.maxLength = 200;
+    desc.placeholder = "توضیح کوتاه";
+    desc.value = (template && template.description) || "";
+    const body = document.createElement("textarea");
+    body.className = "prompt-template-body";
+    body.rows = 4;
+    body.placeholder = "متن قالب؛ جای خالی با {{name}}";
+    body.value = (template && template.body) || "";
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn btn-ghost btn-sm";
+    del.textContent = "حذف";
+    del.addEventListener("click", () => row.remove());
+    row.append(title, desc, body, del);
+    els.customPromptList.append(row);
+  }
+
+  function renderCustomPromptTemplates() {
+    if (!els.customPromptList) return;
+    els.customPromptList.textContent = "";
+    (promptTemplatesCache.custom || []).forEach(addCustomPromptRow);
+    showPromptTemplatesError("");
+  }
+
+  async function loadPromptTemplates() {
+    try {
+      const res = await fetch("/api/prompt-templates",
+        { headers: { Accept: "application/json" } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "خواندن قالب‌ها ناموفق بود.");
+      promptTemplatesCache = {
+        builtin: data.builtin || [], custom: data.custom || [] };
+      renderCustomPromptTemplates();
+      return promptTemplatesCache;
+    } catch (err) {
+      showPromptTemplatesError(err.message || "خواندن قالب‌ها ناموفق بود.");
+      return promptTemplatesCache;
+    }
+  }
+
+  async function savePromptTemplates() {
+    if (!state.connected) {
+      showPromptTemplatesError("ارتباط با سرور برقرار نیست.");
+      return;
+    }
+    const templates = els.customPromptList
+      ? Array.from(els.customPromptList.querySelectorAll(".prompt-template-row"))
+          .map((row) => ({
+            id: row.dataset.templateId || "",
+            title: row.querySelector(".prompt-template-title").value.trim(),
+            description: row.querySelector(".prompt-template-desc").value.trim(),
+            body: row.querySelector(".prompt-template-body").value,
+          }))
+          .filter((t) => t.title || t.body.trim())
+      : [];
+    showPromptTemplatesError("");
+    try {
+      const res = await fetch("/api/prompt-templates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ templates }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "ذخیرهٔ قالب‌ها ناموفق بود.");
+      promptTemplatesCache = {
+        builtin: data.builtin || [], custom: data.custom || [] };
+      renderCustomPromptTemplates();
+      toast("قالب‌های پرامپت ذخیره شد.", "good");
+    } catch (err) {
+      showPromptTemplatesError(err.message || "ذخیرهٔ قالب‌ها ناموفق بود.");
+    }
+  }
+
+  function renderPromptPicker() {
+    if (!els.promptPickerList) return;
+    els.promptPickerList.textContent = "";
+    const all = [...(promptTemplatesCache.builtin || []),
+                 ...(promptTemplatesCache.custom || [])];
+    all.forEach((template) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "prompt-picker-item";
+      const title = span("prompt-picker-title",
+        template.title + (template.builtin ? "" : " (شخصی)"));
+      const desc = span("prompt-picker-desc", template.description || "");
+      btn.append(title, desc);
+      btn.addEventListener("click", () => openPromptFill(template));
+      els.promptPickerList.append(btn);
+    });
+    if (els.promptFillForm) els.promptFillForm.hidden = true;
+    els.promptPickerList.hidden = false;
+  }
+
+  function openPromptFill(template) {
+    selectedPromptTemplate = template;
+    if (!els.promptFillForm || !els.promptFillFields) return;
+    els.promptFillTitle.textContent = template.title;
+    els.promptFillFields.textContent = "";
+    (template.fields || []).forEach((field) => {
+      const label = document.createElement("label");
+      label.className = "prompt-fill-label";
+      label.textContent = field.label
+        + (field.required === false ? " (اختیاری)" : "");
+      const input = document.createElement(
+        field.multiline ? "textarea" : "input");
+      if (!field.multiline) input.type = "text";
+      else input.rows = 3;
+      input.className = "prompt-fill-input";
+      input.dataset.fieldKey = field.key;
+      input.dataset.required = field.required === false ? "" : "1";
+      input.placeholder = field.placeholder || "";
+      label.append(input);
+      els.promptFillFields.append(label);
+    });
+    if (els.promptFillError) els.promptFillError.hidden = true;
+    if (els.promptPickerList) els.promptPickerList.hidden = true;
+    els.promptFillForm.hidden = false;
+    const first = els.promptFillFields.querySelector(".prompt-fill-input");
+    if (first) first.focus();
+  }
+
+  function submitPromptFill(event) {
+    event.preventDefault();
+    const template = selectedPromptTemplate;
+    if (!template || !els.promptFillFields) return;
+    const values = {};
+    let missing = "";
+    els.promptFillFields.querySelectorAll(".prompt-fill-input")
+      .forEach((input) => {
+        values[input.dataset.fieldKey] = input.value.trim();
+        if (input.dataset.required && !input.value.trim()) {
+          missing = input.dataset.fieldKey;
+        }
+      });
+    if (missing) {
+      if (els.promptFillError) {
+        els.promptFillError.hidden = false;
+        els.promptFillError.textContent = "جای خالی‌های الزامی را پر کنید.";
+      }
+      return;
+    }
+    const filled = template.body.replace(
+      /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g,
+      (match, key) => (key in values ? values[key] : match));
+    const existing = els.promptInput.value.trim();
+    els.promptInput.value = existing ? `${existing}\n\n${filled}` : filled;
+    closeDialog(els.promptPickerDialog);
+    autoResize();
+    updateComposer();
+    els.promptInput.focus();
+    const len = els.promptInput.value.length;
+    els.promptInput.setSelectionRange(len, len);
+  }
+
+  async function openPromptPicker() {
+    await loadPromptTemplates();
+    renderPromptPicker();
+    openDialog(els.promptPickerDialog);
   }
 
   // ------------------------------------------------------------------
@@ -2379,6 +2580,10 @@
     const name = text.split(/\s+/)[0].toLowerCase();
     if (name === "/help") {
       openHelp();
+      return;
+    }
+    if (name === "/prompts") {
+      await openPromptPicker();
       return;
     }
     if (name === "/context") {
@@ -3454,6 +3659,12 @@
     if (els.addMcpBtn) els.addMcpBtn.addEventListener("click", () => addMcpRow("", {}, null));
     if (els.addMemoryNoteBtn) els.addMemoryNoteBtn.addEventListener("click", () => addMemoryNoteRow(""));
     if (els.saveMemoryBtn) els.saveMemoryBtn.addEventListener("click", saveMemory);
+    if (els.promptTemplatesBtn) els.promptTemplatesBtn.addEventListener("click", openPromptPicker);
+    if (els.closePromptPickerBtn) els.closePromptPickerBtn.addEventListener("click", () => closeDialog(els.promptPickerDialog));
+    if (els.backPromptPickerBtn) els.backPromptPickerBtn.addEventListener("click", renderPromptPicker);
+    if (els.promptFillForm) els.promptFillForm.addEventListener("submit", submitPromptFill);
+    if (els.addPromptTemplateBtn) els.addPromptTemplateBtn.addEventListener("click", () => addCustomPromptRow(null));
+    if (els.savePromptTemplatesBtn) els.savePromptTemplatesBtn.addEventListener("click", savePromptTemplates);
     document.querySelectorAll(".save-project-settings-btn").forEach((btn) => {
       btn.addEventListener("click", saveProjectSettings);
     });
