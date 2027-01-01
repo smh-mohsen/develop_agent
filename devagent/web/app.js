@@ -3459,6 +3459,11 @@
 
   initTheme();
   applySidebarState();
+  // Enable the open/close animation only after the persisted state
+  // is applied, so a collapsed sidebar does not animate on load.
+  requestAnimationFrame(() => {
+    document.body.classList.add("sidebars-ready");
+  });
   bindEvents();
   refreshBackground();
   window.setInterval(refreshBackground, 3000);

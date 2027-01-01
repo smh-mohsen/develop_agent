@@ -989,9 +989,11 @@ svg {
   overflow-x: hidden;
   padding: 28px 24px 12px;
   scroll-behavior: smooth;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
+  /* No visible scrollbar track: it read as a full-height strip
+     running beside the sidebar tabs. Scrolling itself still works. */
+  scrollbar-width: none;
 }
+.chat::-webkit-scrollbar { display: none; }
 
 .chat-inner {
   width: 100%;
@@ -3652,13 +3654,34 @@ kbd {
   box-shadow: 18px 0 44px -34px rgba(0, 0, 0, 0.7);
 }
 .sidebar-left .side-scroll { padding-top: 22px; }
-body.sidebar-right-collapsed #sidebar,
-body.sidebar-left-collapsed #filesSidebar { display: none; }
+@media (min-width: 981px) {
+  /* Animated open/close: width eases and the edge tabs, as flex
+     siblings, travel with the panel edge during the animation. */
+  .sidebar {
+    overflow: hidden;
+    transition: flex-basis 0.32s cubic-bezier(0.2, 0.7, 0.2, 1),
+      width 0.32s cubic-bezier(0.2, 0.7, 0.2, 1),
+      opacity 0.24s ease, visibility 0.32s;
+  }
+  .sidebar > * { min-width: var(--sidebar-w); }
+  body.sidebar-right-collapsed #sidebar,
+  body.sidebar-left-collapsed #filesSidebar {
+    flex-basis: 0;
+    width: 0;
+    opacity: 0;
+    visibility: hidden;
+    border-inline: 0;
+    box-shadow: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar { transition: none; }
+}
+/* Persisted collapsed state applies without animating on first paint. */
+body:not(.sidebars-ready) .sidebar { transition: none; }
 /* Keep the fixed gear clear of the chat list it floats over. */
 #sidebar .side-scroll { padding-bottom: 84px; }
 @media (max-width: 980px) {
-  body.sidebar-right-collapsed #sidebar,
-  body.sidebar-left-collapsed #filesSidebar { display: flex; }
   .sidebar-left {
     left: 0;
     right: auto;
