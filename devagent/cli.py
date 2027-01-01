@@ -52,6 +52,8 @@ def _print_context(messages):
     b = context_breakdown(messages)
     print(f"  system prompt ....... {b['system']:,} tok "
           f"(identity + env + git + AGENTS.md)")
+    print(f"  tool definitions .... {b['tools']:,} tok "
+          f"(sent with every call)")
     print(f"  conversation ........ {b['conversation']:,} tok "
           f"({b['messages']} messages)")
 

@@ -160,15 +160,20 @@ def test_budget_constants_reserve_room():
 
 
 def test_context_report_ok_and_compact_soon():
-    assert budget.context_report([]).startswith("context: 0 / 128,000 tokens ")
+    # even an empty history sends the tool definitions with every call
+    tools = budget.count_tools()
+    assert tools > 0
+    assert budget.context_report([]).startswith(
+        f"context: {tools:,} / 128,000 tokens ")
     assert budget.context_report([]).endswith(" 0% [OK]")
     assert "█" * 20 in budget.context_report([]) + "█" * 20  # bar chars exist
 
     # 100,000 tokens == 400,000 chars at 4 chars/token: exactly the threshold
     heavy = [{"role": "user", "content": "x" * 400_000}]
     report = budget.context_report(heavy)
-    assert report.startswith("context: 100,000 / 128,000 tokens ")
-    assert report.endswith("78% [COMPACT SOON]")
+    assert report.startswith(
+        f"context: {100_000 + tools:,} / 128,000 tokens ")
+    assert report.endswith("79% [COMPACT SOON]")
     assert "█" * 15 + "░" * 5 in report
 
     light = [{"role": "user", "content": "x" * 40_000}]  # 10,000 tokens = 8%
@@ -183,8 +188,25 @@ def test_context_breakdown_splits_system_from_conversation():
         {"role": "tool", "content": "t" * 20},         # 5
     ]
     b = budget.context_breakdown(msgs)
-    assert b == {"system": 10, "conversation": 15, "total": 25, "messages": 3}
-    assert budget.context_breakdown([])["total"] == 0
+    assert b["system"] == 10 and b["conversation"] == 15
+    assert b["tools"] == budget.count_tools() > 0
+    assert b["total"] == 25 + b["tools"] and b["messages"] == 3
+    # no messages still carries the tool definitions
+    assert budget.context_breakdown([])["total"] == budget.count_tools()
+    assert budget.context_breakdown(msgs, specs=[]) == {
+        "system": 10, "tools": 0, "conversation": 15,
+        "total": 25, "messages": 3}
+
+
+def test_calibration_converges_with_tool_specs_included():
+    msgs = [{"role": "system", "content": "s" * 4828},
+            {"role": "user", "content": "u" * 4300}]
+    raw = budget.count_context(msgs)
+    actual = 3986  # provider prompt_tokens, tool definitions included
+    assert raw < actual  # chars/4 undercounts, tools now included
+    for _ in range(30):
+        budget.calibrate(budget.count_context(msgs), actual)
+    assert abs(budget.count_context(msgs) - actual) < actual * 0.02
 
 
 # --------------------------------------------------------------------------

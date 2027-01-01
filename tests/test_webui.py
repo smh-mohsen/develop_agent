@@ -191,7 +191,8 @@ def test_session_snapshot_first_turn_prefetch_and_timeline(tmp_path, monkeypatch
         ctx = snap["context"]
         assert ctx["window"] == webui.CONTEXT_WINDOW
         assert ctx["compact_at"] == webui.COMPACT_AT
-        assert ctx["total"] == ctx["system"] + ctx["conversation"]
+        assert ctx["total"] == ctx["system"] + ctx["tools"] + ctx["conversation"]
+        assert ctx["tools"] > 0
         assert ctx["messages"] == 0
 
         q = session.subscribe()

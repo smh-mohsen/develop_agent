@@ -3,7 +3,7 @@
 # is structured: we tell the model EXACTLY what to preserve, because a vague
 # "summarize this" loses the one decision the next turn depends on.
 from ..llm import client, MODEL
-from .budget import COMPACT_AT, count_messages
+from .budget import COMPACT_AT, count_context, count_messages
 
 SUMMARY_PROMPT = """Summarize the conversation so far so it can continue in a fresh
 context. Respond with TEXT ONLY - no tool calls. Preserve, under these headings:
@@ -68,7 +68,7 @@ def compact(messages, force=False):
 
 def maybe_compact(messages, force=False):
     global _failures
-    if not force and count_messages(messages) < COMPACT_AT:
+    if not force and count_context(messages) < COMPACT_AT:
         return messages  # common case: do nothing
     if _failures >= 2 and not force:
         return messages  # circuit breaker: summarizer keeps failing
