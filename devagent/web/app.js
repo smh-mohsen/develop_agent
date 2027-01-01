@@ -12,9 +12,13 @@
     sidebar: $("sidebar"),
     sidebarScrim: $("sidebarScrim"),
     toggleRightSidebarBtn: $("toggleRightSidebarBtn"),
-    toggleLeftSidebarBtn: $("toggleLeftSidebarBtn"),
     filesSidebar: $("filesSidebar"),
-    filesSidebarBadge: $("filesSidebarBadge"),
+    leftTabFiles: $("leftTabFiles"),
+    leftTabBackground: $("leftTabBackground"),
+    filesTabBadge: $("filesTabBadge"),
+    backgroundTabBadge: $("backgroundTabBadge"),
+    leftPanelFiles: $("leftPanelFiles"),
+    leftPanelBackground: $("leftPanelBackground"),
     versionText: $("versionText"),
     ctxTotal: $("ctxTotal"),
     ctxMax: $("ctxMax"),
@@ -141,6 +145,8 @@
     checkpoints: [],
     backgroundProcesses: [],
     bgOpenOutputs: {},
+    backgroundLoaded: false,
+    knownRunningBackgroundIds: new Set(),
     seenCheckpointIds: null,
     freshCheckpointIds: new Set(),
     unseenCheckpointCount: 0,
@@ -202,14 +208,25 @@
   const div = (className, text) => el("div", className, text);
   const span = (className, text) => el("span", className, text);
 
-  function toast(message, tone = "info", duration = 3800) {
+  function toast(message, tone = "info", duration = 3800, action = null) {
     const last = els.toastRegion.lastElementChild;
     if (last && !last.classList.contains("is-leaving")
-        && last.textContent === message && last.dataset.tone === tone) {
+        && last.dataset.message === message && last.dataset.tone === tone) {
       return;
     }
-    const node = div("toast", message);
+    const node = div("toast");
+    node.dataset.message = message;
     node.dataset.tone = tone;
+    node.appendChild(span("toast-message", message));
+    if (action && action.label && typeof action.onClick === "function") {
+      const actionBtn = el("button", "toast-action", action.label);
+      actionBtn.type = "button";
+      actionBtn.addEventListener("click", () => {
+        action.onClick();
+        node.remove();
+      });
+      node.appendChild(actionBtn);
+    }
     node.setAttribute("role", tone === "error" ? "alert" : "status");
     els.toastRegion.appendChild(node);
     while (els.toastRegion.children.length > 3) {
@@ -320,6 +337,7 @@
         touchActiveChat();
         updateComposer();
         if (ev.checkpoints) setCheckpoints(ev.checkpoints, true);
+        refreshBackground();
         renderTyping();
         break;
       case "turn_error":
@@ -327,6 +345,7 @@
         state.busy = false;
         if (ev.context) updateContext(ev.context);
         if (ev.checkpoints) setCheckpoints(ev.checkpoints, true);
+        refreshBackground();
         touchActiveChat();
         updateComposer();
         renderTyping();
@@ -1224,13 +1243,18 @@
     return sidebarState.left;
   }
 
+  function filesTabVisible() {
+    return leftSidebarVisible() && sidebarState.leftTab === "files";
+  }
+
   function updateFilesBadge() {
-    if (!els.filesSidebarBadge) return;
     const count = state.unseenCheckpointCount || 0;
-    els.filesSidebarBadge.hidden = count <= 0;
-    els.filesSidebarBadge.textContent = faNum(count);
-    if (els.toggleLeftSidebarBtn) {
-      els.toggleLeftSidebarBtn.classList.toggle("has-badge", count > 0);
+    if (els.filesTabBadge) {
+      els.filesTabBadge.hidden = count <= 0;
+      els.filesTabBadge.textContent = faNum(count);
+    }
+    if (els.leftTabFiles) {
+      els.leftTabFiles.classList.toggle("has-badge", count > 0);
     }
   }
 
@@ -1259,7 +1283,7 @@
       const fresh = ids.filter((id) => !state.seenCheckpointIds.has(id));
       if (fresh.length) {
         fresh.forEach((id) => state.freshCheckpointIds.add(id));
-        if (!leftSidebarVisible()) {
+        if (!filesTabVisible()) {
           state.unseenCheckpointCount += fresh.length;
         } else {
           clearUnseenCheckpoints();
@@ -1346,6 +1370,69 @@
   // Background processes (dev servers / watchers)
   // ------------------------------------------------------------------
 
+  let bgBadgePulseTimer = null;
+
+  function updateBackgroundBadge(pulse = false) {
+    const running = (Array.isArray(state.backgroundProcesses)
+      ? state.backgroundProcesses : []).filter((x) => x.running).length;
+    const visible = leftSidebarVisible();
+    if (els.backgroundTabBadge) {
+      els.backgroundTabBadge.hidden = running <= 0;
+      els.backgroundTabBadge.textContent = faNum(running);
+      els.backgroundTabBadge.title = running
+        ? `${faNum(running)} فرایند پس‌زمینه در حال اجرا` : "";
+    }
+    if (els.leftTabBackground) {
+      els.leftTabBackground.classList.toggle(
+        "has-running-bg", running > 0);
+      els.leftTabBackground.title = running > 0
+        ? `فرایندهای پس‌زمینه · ${faNum(running)} در حال اجرا`
+        : "فرایندهای پس‌زمینه";
+      if (pulse && running > 0 && !visible) {
+        els.leftTabBackground.classList.remove("bg-badge-pulse");
+        // Restart the animation even if a previous pulse just ran.
+        void els.leftTabBackground.offsetWidth;
+        els.leftTabBackground.classList.add("bg-badge-pulse");
+        if (bgBadgePulseTimer) window.clearTimeout(bgBadgePulseTimer);
+        bgBadgePulseTimer = window.setTimeout(() => {
+          els.leftTabBackground.classList.remove("bg-badge-pulse");
+        }, 2600);
+      }
+    }
+    return running;
+  }
+
+  function openBackgroundPanel() {
+    selectLeftTab("background");
+    showFilesSidebar();
+    refreshBackground();
+  }
+
+  // Single entry point for process lists (polling, stop, manual
+  // refresh): keeps the collapsed-strip badge in sync and announces
+  // processes that started while the left sidebar was hidden. The
+  // first load only seeds known ids, so an already-running process
+  // shows its badge without a toast.
+  function setBackgroundProcesses(list) {
+    const next = Array.isArray(list) ? list : [];
+    const runningIds = next.filter((x) => x.running).map((x) => x.id);
+    const fresh = state.backgroundLoaded
+      ? runningIds.filter((id) => !state.knownRunningBackgroundIds.has(id))
+      : [];
+    state.backgroundProcesses = next;
+    state.knownRunningBackgroundIds = new Set(runningIds);
+    state.backgroundLoaded = true;
+    renderBackground();
+    if (fresh.length && !(leftSidebarVisible()
+        && sidebarState.leftTab === "background")) {
+      updateBackgroundBadge(true);
+      toast(
+        `فرایند پس‌زمینه ${fresh.join("، ")} شروع شد و در حال اجراست.`,
+        "good", 7000,
+        { label: "مشاهده پنل", onClick: openBackgroundPanel });
+    }
+  }
+
   function renderBackground() {
     if (!els.backgroundList) return;
     const procs = Array.isArray(state.backgroundProcesses)
@@ -1356,6 +1443,7 @@
       els.bgRunningCount.textContent = running
         ? `${faNum(running)} در حال اجرا` : "";
     }
+    updateBackgroundBadge();
     els.backgroundList.textContent = "";
     if (!procs.length) {
       els.backgroundList.appendChild(div("chat-list-empty",
@@ -1402,7 +1490,7 @@
         { headers: { Accept: "application/json" } });
       if (!res.ok) return;
       const data = await res.json().catch(() => ({}));
-      state.backgroundProcesses = data.processes || [];
+      setBackgroundProcesses(data.processes || []);
       // Keep open output views fresh while their process runs.
       for (const id of Object.keys(state.bgOpenOutputs)) {
         const proc = state.backgroundProcesses.find((x) => x.id === id);
@@ -1444,8 +1532,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || "توقف فرایند ناموفق بود.");
-      state.backgroundProcesses = data.processes || [];
-      renderBackground();
+      setBackgroundProcesses(data.processes || []);
       toast(`فرایند ${id} متوقف شد.`, "info");
     } catch (err) {
       toast(err.message || "توقف فرایند ناموفق بود.", "error");
@@ -2974,29 +3061,65 @@
   // Both sidebars collapse/expand; the choice persists across reloads.
   // On narrow screens they become drawers instead of collapsing.
   const SIDEBAR_STATE_KEY = "devagent-sidebars";
-  const sidebarState = { right: true, left: true };
+  const sidebarState = { right: true, left: true, leftTab: "files" };
   try {
     const saved = JSON.parse(localStorage.getItem(SIDEBAR_STATE_KEY) || "{}");
     if (typeof saved.right === "boolean") sidebarState.right = saved.right;
     if (typeof saved.left === "boolean") sidebarState.left = saved.left;
+    if (saved.leftTab === "files" || saved.leftTab === "background") {
+      sidebarState.leftTab = saved.leftTab;
+    }
   } catch (_) { /* ignore */ }
+
+  function saveSidebarState() {
+    try {
+      localStorage.setItem(SIDEBAR_STATE_KEY, JSON.stringify(sidebarState));
+    } catch (_) { /* ignore */ }
+  }
+
+  // Left edge tabs (outside the sidebar, stacked vertically on the
+  // edge): changed files and background processes; selected persists.
+  function selectLeftTab(tab) {
+    sidebarState.leftTab = tab === "background" ? "background" : "files";
+    const files = sidebarState.leftTab === "files";
+    if (els.leftTabFiles) {
+      els.leftTabFiles.classList.toggle("is-active", files);
+      els.leftTabFiles.setAttribute("aria-selected", files ? "true" : "false");
+    }
+    if (els.leftTabBackground) {
+      els.leftTabBackground.classList.toggle("is-active", !files);
+      els.leftTabBackground.setAttribute(
+        "aria-selected", files ? "false" : "true");
+    }
+    if (els.leftPanelFiles) els.leftPanelFiles.hidden = !files;
+    if (els.leftPanelBackground) els.leftPanelBackground.hidden = files;
+    if (files && leftSidebarVisible()) clearUnseenCheckpoints();
+    saveSidebarState();
+    updateFilesBadge();
+    updateBackgroundBadge();
+  }
 
   function applySidebarState() {
     document.body.classList.toggle("sidebar-right-collapsed", !sidebarState.right);
     document.body.classList.toggle("sidebar-left-collapsed", !sidebarState.left);
+    selectLeftTab(sidebarState.leftTab);
+    updateBackgroundBadge();
     if (els.toggleRightSidebarBtn) {
       els.toggleRightSidebarBtn.setAttribute("aria-expanded",
         sidebarState.right ? "true" : "false");
       els.toggleRightSidebarBtn.setAttribute("aria-label",
         sidebarState.right ? "جمع‌کردن پنل تاریخچهٔ گفتگوها" : "بازکردن پنل تاریخچهٔ گفتگوها");
     }
-    if (els.toggleLeftSidebarBtn) {
-      els.toggleLeftSidebarBtn.setAttribute("aria-expanded",
-        sidebarState.left ? "true" : "false");
-      els.toggleLeftSidebarBtn.setAttribute("aria-label",
-        sidebarState.left
-          ? "جمع‌کردن پنل فایل‌های تغییرکرده"
-          : "بازکردن پنل فایل‌های تغییرکرده");
+    for (const [btn, label] of [
+      [els.leftTabFiles, "فایل‌های تغییرکرده"],
+      [els.leftTabBackground, "فرایندهای پس‌زمینه"],
+    ]) {
+      if (!btn) continue;
+      const open = sidebarState.left
+        && btn.dataset.leftTab === sidebarState.leftTab;
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      btn.setAttribute("aria-label",
+        (open ? "جمع‌کردن پنل " : "بازکردن پنل ") + label);
     }
   }
 
@@ -3010,16 +3133,49 @@
       if (opening && panel) {
         panel.classList.add("open");
         els.sidebarScrim.hidden = false;
-        if (side === "left") clearUnseenCheckpoints();
+        if (side === "left" && sidebarState.leftTab === "files") {
+          clearUnseenCheckpoints();
+        }
       }
+      updateFilesBadge();
+      updateBackgroundBadge();
       return;
     }
     sidebarState[side] = !sidebarState[side];
-    if (side === "left" && sidebarState.left) clearUnseenCheckpoints();
-    try {
-      localStorage.setItem(SIDEBAR_STATE_KEY, JSON.stringify(sidebarState));
-    } catch (_) { /* ignore */ }
+    if (side === "left" && sidebarState.left
+        && sidebarState.leftTab === "files") clearUnseenCheckpoints();
+    saveSidebarState();
     applySidebarState();
+  }
+
+  // Clicking either left edge tab opens the sidebar on that panel;
+  // clicking the already-open tab collapses it. (Regression: only the
+  // background tab had the toggle listener, so the files tab selected
+  // its panel but never opened the sidebar.)
+  function handleLeftTabClick(tab) {
+    const narrow = window.matchMedia
+      && window.matchMedia("(max-width: 980px)").matches;
+    const wasActive = sidebarState.leftTab === tab;
+    if (narrow) {
+      const drawerOpen = els.filesSidebar
+        && els.filesSidebar.classList.contains("open");
+      if (drawerOpen && wasActive) { closeSidebar(); return; }
+      selectLeftTab(tab);
+      closeSidebar();
+      if (els.filesSidebar) els.filesSidebar.classList.add("open");
+      els.sidebarScrim.hidden = false;
+      if (tab === "files") clearUnseenCheckpoints();
+      updateFilesBadge();
+      updateBackgroundBadge();
+      return;
+    }
+    if (sidebarState.left && wasActive) {
+      toggleSidebar("left");
+      return;
+    }
+    selectLeftTab(tab);
+    if (!sidebarState.left) toggleSidebar("left");
+    else applySidebarState();
   }
 
   function showFilesSidebar() {
@@ -3029,12 +3185,14 @@
       closeSidebar();
       if (els.filesSidebar) els.filesSidebar.classList.add("open");
       els.sidebarScrim.hidden = false;
-      clearUnseenCheckpoints();
+      if (sidebarState.leftTab === "files") clearUnseenCheckpoints();
     } else if (!sidebarState.left) {
       toggleSidebar("left");
-    } else {
+    } else if (sidebarState.leftTab === "files") {
       clearUnseenCheckpoints();
     }
+    updateFilesBadge();
+    updateBackgroundBadge();
   }
 
   function openSidebar() {
@@ -3046,6 +3204,8 @@
     els.sidebar.classList.remove("open");
     if (els.filesSidebar) els.filesSidebar.classList.remove("open");
     els.sidebarScrim.hidden = true;
+    updateFilesBadge();
+    updateBackgroundBadge();
   }
 
   function openHelp() {
@@ -3213,10 +3373,10 @@
       els.toggleRightSidebarBtn.addEventListener("click",
         () => toggleSidebar("right"));
     }
-    if (els.toggleLeftSidebarBtn) {
-      els.toggleLeftSidebarBtn.addEventListener("click",
-        () => toggleSidebar("left"));
-    }
+    document.querySelectorAll("[data-left-tab]").forEach((btn) => {
+      btn.addEventListener("click",
+        () => handleLeftTabClick(btn.dataset.leftTab));
+    });
     els.sidebarScrim.addEventListener("click", closeSidebar);
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -3299,6 +3459,11 @@
 
   initTheme();
   applySidebarState();
+  // Enable the open/close animation only after the persisted state
+  // is applied, so a collapsed sidebar does not animate on load.
+  requestAnimationFrame(() => {
+    document.body.classList.add("sidebars-ready");
+  });
   bindEvents();
   refreshBackground();
   window.setInterval(refreshBackground, 3000);

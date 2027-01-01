@@ -233,6 +233,16 @@ svg {
   height: 100dvh;
   width: 100%;
   overflow: hidden;
+  /* Chat background lives on the whole shell, not just .main, so the
+     edge-tab columns (flex siblings of .main) show the same dotted
+     background around the tabs — no solid full-height strip. */
+  background-color: var(--bg);
+  background-image: radial-gradient(circle at 1px 1px, rgba(23, 27, 46, 0.085) 1px, transparent 0);
+  background-size: 22px 22px;
+}
+
+[data-theme="dark"] .app-shell {
+  background-image: radial-gradient(circle at 1px 1px, rgba(238, 243, 232, 0.065) 1px, transparent 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -840,13 +850,9 @@ svg {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background-color: var(--bg);
-  background-image: radial-gradient(circle at 1px 1px, rgba(23, 27, 46, 0.085) 1px, transparent 0);
-  background-size: 22px 22px;
-}
-
-[data-theme="dark"] .main {
-  background-image: radial-gradient(circle at 1px 1px, rgba(238, 243, 232, 0.065) 1px, transparent 0);
+  /* Transparent: the dotted chat background is painted by .app-shell
+     so it continues behind the edge tabs on both sides. */
+  background: transparent;
 }
 
 .topbar {
@@ -989,9 +995,11 @@ svg {
   overflow-x: hidden;
   padding: 28px 24px 12px;
   scroll-behavior: smooth;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
+  /* No visible scrollbar track: it read as a full-height strip
+     running beside the sidebar tabs. Scrolling itself still works. */
+  scrollbar-width: none;
 }
+.chat::-webkit-scrollbar { display: none; }
 
 .chat-inner {
   width: 100%;
@@ -3652,13 +3660,34 @@ kbd {
   box-shadow: 18px 0 44px -34px rgba(0, 0, 0, 0.7);
 }
 .sidebar-left .side-scroll { padding-top: 22px; }
-body.sidebar-right-collapsed #sidebar,
-body.sidebar-left-collapsed #filesSidebar { display: none; }
+@media (min-width: 981px) {
+  /* Animated open/close: width eases and the edge tabs, as flex
+     siblings, travel with the panel edge during the animation. */
+  .sidebar {
+    overflow: hidden;
+    transition: flex-basis 0.32s cubic-bezier(0.2, 0.7, 0.2, 1),
+      width 0.32s cubic-bezier(0.2, 0.7, 0.2, 1),
+      opacity 0.24s ease, visibility 0.32s;
+  }
+  .sidebar > * { min-width: var(--sidebar-w); }
+  body.sidebar-right-collapsed #sidebar,
+  body.sidebar-left-collapsed #filesSidebar {
+    flex-basis: 0;
+    width: 0;
+    opacity: 0;
+    visibility: hidden;
+    border-inline: 0;
+    box-shadow: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar { transition: none; }
+}
+/* Persisted collapsed state applies without animating on first paint. */
+body:not(.sidebars-ready) .sidebar { transition: none; }
 /* Keep the fixed gear clear of the chat list it floats over. */
 #sidebar .side-scroll { padding-bottom: 84px; }
 @media (max-width: 980px) {
-  body.sidebar-right-collapsed #sidebar,
-  body.sidebar-left-collapsed #filesSidebar { display: flex; }
   .sidebar-left {
     left: 0;
     right: auto;
@@ -3680,25 +3709,29 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
   width: 36px;
   align-self: flex-start;
   margin-top: 96px;
-  margin-inline: 4px;
+  margin-inline: 0;
+  margin-right: -1px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
   padding: 16px 0;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
+  border-right: 0;
+  /* Folder tab on the panel's chat-facing edge: flat side against the
+     panel, rounded bulge toward the chat; travels with the panel. */
+  border-radius: 24px 0 0 24px;
   cursor: pointer;
   color: var(--forest-muted);
   background:
-    radial-gradient(circle at 50% 0%, rgba(139, 123, 255, 0.22), transparent 55%),
+    radial-gradient(circle at 0% 50%, rgba(139, 123, 255, 0.22), transparent 70%),
     var(--surface-2);
-  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+  box-shadow: -8px 10px 24px -14px rgba(0, 0, 0, 0.7);
   transition: color 0.18s ease, background 0.18s ease, transform 0.18s ease;
 }
 .sidebar-strip:hover { color: #f4f5ff; }
-.sidebar-strip-right { margin-inline-start: 6px; }
-.sidebar-strip-left { margin-inline-end: 6px; }
+.sidebar-strip-right { margin-inline-start: 0; }
+
 .sidebar-strip-title {
   writing-mode: vertical-rl;
   font-size: 0.74rem;
@@ -3780,4 +3813,112 @@ body.sidebar-left-collapsed #filesSidebar { display: none; }
   max-height: 180px; overflow-y: auto; margin: 4px 0 2px;
   background: rgba(0,0,0,0.28); border-radius: 9px; padding: 7px 9px;
   color: var(--forest-ink);
+}
+
+/* Running-background signal on the collapsed left pill tab: the panel
+   itself is hidden then, so the count badge + pulse are the signal. */
+.bg-strip-badge {
+  background: var(--emerald, #0f9d76);
+  box-shadow: 0 6px 16px -6px rgba(15, 157, 118, 0.95);
+}
+.left-edge-tab-bg.has-running-bg {
+  border-color: color-mix(in srgb, var(--emerald, #0f9d76) 55%, rgba(255,255,255,0.12));
+  color: #d9fff2;
+}
+.left-edge-tab-bg.bg-badge-pulse .bg-strip-badge {
+  animation: bg-badge-pulse 0.65s ease-in-out 4;
+}
+.left-edge-tab-bg.bg-badge-pulse {
+  animation: bg-strip-pulse 0.65s ease-in-out 4;
+}
+@keyframes bg-badge-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.35); }
+}
+@keyframes bg-strip-pulse {
+  0%, 100% { box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.7); }
+  50% { box-shadow: 0 0 0 6px rgba(15, 157, 118, 0.22), 0 10px 24px -14px rgba(0, 0, 0, 0.7); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-strip-left.bg-badge-pulse,
+  .left-edge-tab-bg.bg-badge-pulse .bg-strip-badge { animation: none; }
+}
+
+/* Toast with an action (e.g. open the background panel). */
+.toast { display: flex; align-items: center; gap: 10px; }
+.toast-message { flex: 1; }
+.toast-action {
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  border-radius: 999px;
+  padding: 3px 12px;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.toast-action:hover { background: rgba(255, 255, 255, 0.26); }
+
+/* Left edge tabs: two vertical folder tabs stacked on the left
+   panel's chat-facing edge, bulge toward the chat, traveling with
+   the panel when it opens; click opens that panel, click the active
+   one again collapses. */
+.left-edge-tabs {
+  /* No column of its own: only the tab shapes paint, the shell's
+     chat background shows around them. */
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  position: relative;
+  z-index: 21;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin-top: 96px;
+  margin-inline-end: 0;
+  margin-left: -1px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.left-edge-tab {
+  width: 36px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-left: 0;
+  /* Folder tab on the panel's chat-facing edge: flat side against the
+     panel, rounded bulge toward the chat; stacked tabs share one
+     border, like the drawing, and travel with the panel edge. */
+  border-radius: 0 24px 24px 0;
+  margin-top: -1px;
+  cursor: pointer;
+  color: var(--forest-muted);
+  background:
+    radial-gradient(circle at 100% 50%, rgba(139, 123, 255, 0.22), transparent 70%),
+    var(--surface-2);
+  box-shadow: 8px 10px 24px -14px rgba(0, 0, 0, 0.7);
+  font: inherit;
+  transition: color 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+.left-edge-tab:first-child { margin-top: 0; }
+.left-edge-tab:hover { color: #f4f5ff; }
+body:not(.sidebar-left-collapsed) .left-edge-tab.is-active {
+  color: #fff;
+  border-color: rgba(139, 123, 255, 0.65);
+  background:
+    radial-gradient(circle at 50% 0%, rgba(139, 123, 255, 0.4), transparent 70%),
+    rgba(109, 92, 255, 0.28);
+  box-shadow: 0 8px 20px -12px rgba(109, 92, 255, 0.9);
+}
+.sidebar-left .side-scroll { padding-top: 22px; }
+.sidebar-left .side-section[hidden] { display: none; }
+.sidebar-left .side-section-bg { flex: 1; }
+.sidebar-left .bg-list { max-height: none; flex: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .left-edge-tab .sidebar-strip-badge { animation: none; }
 }

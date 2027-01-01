@@ -1,6 +1,9 @@
 import copy
 import http.client
 import json
+import re
+import socket
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -367,6 +370,87 @@ def test_session_with_real_run_agent_emits_tool_activity(tmp_path, monkeypatch):
         assert tool["output"] == call_update["patch"]["output"]
         assert snap["busy"] is False
     finally:
+        session.close()
+
+
+def test_background_http_server_survives_turn_and_serves(tmp_path,
+                                                           monkeypatch):
+    """End to end: agent starts http.server in background during a web
+    turn; after turn_done the port must actually answer, and stopping
+    it must close the port. Regression for "bg1 active but curl
+    connection refused"."""
+    from devagent.tools.background import MANAGER
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "index.html").write_text("bg-ok", encoding="utf-8")
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    command = f"{sys.executable} -m http.server {port}"
+    fake = FakeClient([
+        FakeMessage(tool_calls=[_call(
+            "run_bash",
+            {"command": command, "reason": "server", "background": True},
+            "c1")]),
+        FakeMessage(tool_calls=[_call(
+            "background_output", {"process_id": "bg1"}, "c2")]),
+        FakeMessage(content="active"),
+    ])
+    # The real manager is shared with the web layer; ids continue from
+    # earlier tests, so read the id back from the tool output instead
+    # of assuming bg1 in assertions below.
+    monkeypatch.setattr(agent, "client", fake)
+    session = webui.AgentSession(str(tmp_path), prefetch=False)
+    bg_id = None
+    try:
+        q = session.subscribe()
+        q.get(timeout=2)  # snapshot
+        session.start_turn("یه سرور ساده در پس‌زمینه اجرا کن")
+        deadline = time.monotonic() + 15
+        while True:
+            event = q.get(timeout=max(0.1, deadline - time.monotonic()))
+            if event["type"] == "permission_request":
+                assert session.resolve_permission(
+                    event["permission"]["id"], "yes")
+            if event["type"] == "turn_done":
+                break
+        tool = next(it for it in session.snapshot()["timeline"]
+                    if it["kind"] == "tool" and it["name"] == "run_bash")
+        match = re.search(r"background process (bg\d+): running",
+                          tool["output"])
+        assert match, tool["output"]
+        bg_id = match.group(1)
+        # The start result itself proves the bind (serving line), it is
+        # not just a live shell wrapper.
+        assert "Serving HTTP" in tool["output"]
+        # After the turn ended, the port really answers.
+        body = None
+        for _ in range(50):
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port,
+                                                  timeout=2)
+                conn.request("GET", "/index.html")
+                resp = conn.getresponse()
+                body = resp.read().decode("utf-8")
+                conn.close()
+                if resp.status == 200:
+                    break
+            except OSError:
+                time.sleep(0.1)
+        assert body == "bg-ok"
+        entry = next(e for e in MANAGER.entries() if e["id"] == bg_id)
+        assert entry["running"]
+        # Stopping closes the port.
+        MANAGER.stop(bg_id)
+        assert not next(e for e in MANAGER.entries()
+                        if e["id"] == bg_id)["running"]
+        with pytest.raises(OSError):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            conn.request("GET", "/index.html")
+            conn.getresponse().read()
+    finally:
+        if bg_id:
+            MANAGER.stop(bg_id)
         session.close()
 
 
@@ -1298,17 +1382,39 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     # Both sidebars collapse/expand with persisted state, toggled by
     # vertical header strips carrying their titles.
     assert 'id="toggleRightSidebarBtn"' in html
-    assert 'id="toggleLeftSidebarBtn"' in html
-    assert "sidebar-strip-right" in html and "sidebar-strip-left" in html
+    assert "sidebar-strip-right" in html
+    assert 'class="left-edge-tabs"' in html
     assert "تاریخچهٔ گفتگوها" in html
     assert "writing-mode: vertical-rl" in css
-    # Strips live at the shell edges, not in the topbar.
-    assert html.index('id="toggleRightSidebarBtn"') < html.index('id="sidebar"')
-    assert html.index('id="filesSidebar"') < html.index('id="toggleLeftSidebarBtn"')
+    # Tabs sit on each panel's chat-facing edge (between panel and
+    # chat) so they travel with the panel when it opens, not fixed
+    # at the screen edge.
+    assert html.index('id="sidebar"') < html.index('id="toggleRightSidebarBtn"')
+    assert html.index('id="toggleRightSidebarBtn"') < html.index('class="main"')
+    assert html.index('class="main"') < html.index('class="left-edge-tabs"')
+    assert html.index('class="left-edge-tabs"') < html.index('id="filesSidebar"')
     assert "devagent-sidebars" in js
     assert "sidebar-right-collapsed" in js and "sidebar-left-collapsed" in js
     assert "body.sidebar-right-collapsed #sidebar" in css
     assert "body.sidebar-left-collapsed #filesSidebar" in css
+    # Open/close animates (width transition, tabs travel as flex
+    # siblings) instead of snapping with display:none; the persisted
+    # state applies unanimated on first paint.
+    assert "transition: flex-basis" in css
+    assert "flex-basis: 0" in css
+    assert "sidebars-ready" in css and "sidebars-ready" in js
+    # No full-height scrollbar strip beside the tabs.
+    assert "scrollbar-width: none" in css
+    assert ".chat::-webkit-scrollbar { display: none; }" in css
+    # No solid column behind the tabs either: the dotted chat
+    # background is painted by the shell (tab columns are flex
+    # siblings of .main), .main and the tab container are transparent.
+    assert '[data-theme="dark"] .app-shell' in css
+    assert '[data-theme="dark"] .main' not in css
+    main_block = css.split(".main {", 1)[1].split("}", 1)[0]
+    assert "background: transparent" in main_block
+    tabs_block = css.split(".left-edge-tabs {", 1)[1].split("}", 1)[0]
+    assert "background: transparent" in tabs_block
     assert ".sidebar-left" in css
     # No explanatory paragraph under the changed-files list; the list
     # fills the sidebar height and scrolls internally.
@@ -1316,8 +1422,30 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     assert ".sidebar-left .checkpoint-list" in css
     assert "max-height: none" in css
     # New records animate in at the top; unseen count badges the strip.
-    assert 'id="filesSidebarBadge"' in html
+    assert 'id="filesTabBadge"' in html
     assert "setCheckpoints" in js and "unseenCheckpointCount" in js
+    # Left edge tabs: two vertical pills stacked outside the sidebar.
+    assert 'class="left-edge-tabs"' in html and 'role="tablist"' in html
+    assert 'class="left-tabs"' not in html
+    assert 'id="leftTabFiles"' in html and 'id="leftTabBackground"' in html
+    assert 'data-left-tab="files"' in html
+    assert 'data-left-tab="background"' in html
+    assert 'id="leftPanelFiles"' in html and 'id="leftPanelBackground"' in html
+    assert 'id="filesTabBadge"' in html and 'id="backgroundTabBadge"' in html
+    assert ".left-edge-tabs" in css and ".left-edge-tab.is-active" in css
+    # Regression: BOTH edge tabs open the sidebar (files tab only
+    # selected before); one shared click handler, no bg-only toggle.
+    assert "handleLeftTabClick" in js
+    assert "handleLeftTabClick(btn.dataset.leftTab)" in js
+    assert "els.leftTabBackground.addEventListener" not in js
+    # Folder-tab shape on both edges: flat against panel, rounded
+    # bulge toward the chat, stacked sharing a border.
+    assert "border-radius: 24px 0 0 24px" in css
+    assert "border-radius: 0 24px 24px 0" in css
+    assert "flex-direction: column" in css
+    assert "border-radius: 999px" in css
+    assert "selectLeftTab" in js and "leftTab" in js
+    assert "filesTabVisible" in js
     assert "is-new" in js and ".checkpoint-item.is-new" in css
     assert "@keyframes checkpoint-in" in css
     assert "clearUnseenCheckpoints" in js
@@ -1325,8 +1453,8 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     assert "rolled_back_at" in js and "checkpoint-rolled-back" in js
     assert "بازگردانی شد" in js and ".checkpoint-item.is-rolled-back" in css
     assert "rollbackBtn.disabled = state.busy" in js
-    # Strips are rounded pill tabs, not full-height bars.
-    assert "border-radius: 999px" in css and "align-self: flex-start" in css
+    # Strips are protruding folder tabs, not full-height bars.
+    assert "align-self: flex-start" in css
     # Chat notes stay RTL with latin ids/paths isolated in <bdi>.
     assert "bidiText" in js and "bidi-isolate" in js
     assert ".note-text" in css and "unicode-bidi: isolate" in css
