@@ -22,7 +22,8 @@ from .ui import ask_user
 HELP = """Commands:
   /context   show the token budget (system prompt vs. conversation)
   /compact   summarize older turns now (recent turns stay verbatim)
-  /model [NAME]  show or switch the model (saved to shared settings)
+  /model [NAME]  show or switch the model of the active provider
+  /provider [NAME]  list providers, or switch the active one (saved)
   /usage     show token usage for this session
   /sessions  list saved sessions for this project
   /resume [ID]  resume a saved session (latest if no ID)
@@ -127,6 +128,22 @@ def _print_mcp(manager):
             print(f"   error: {server['error']}")
         for tool in server["tools"]:
             print(f"   {tool}")
+
+
+def _print_providers(settings):
+    providers = settings.get("providers") or []
+    if not providers:
+        print(f"no saved providers; using environment "
+              f"({llm.MODEL} via {llm.BASE_URL}). "
+              f"Add providers in the Web UI settings.")
+        return
+    active_id = settings.get("active_provider_id")
+    for provider in providers:
+        mark = "*" if provider["id"] == active_id else " "
+        key = "key set" if provider["api_key"] else "no key"
+        print(f"{mark} {provider['name']}  {provider['model']} via "
+              f"{provider['base_url']} ({key})")
+    print("switch with /provider NAME")
 
 
 def _compact_now(messages):
@@ -393,6 +410,22 @@ def main(argv=None):
                 merged["model"] = name
                 saved_settings = webstore.save_settings(state_dir, merged)
                 print(f"model switched to {name} (saved to shared settings)")
+            continue
+        if text == "/provider" or text.startswith("/provider "):
+            wanted = text[len("/provider"):].strip()
+            saved_settings = webstore.load_settings(state_dir)
+            if not wanted:
+                _print_providers(saved_settings)
+            else:
+                provider = webstore.find_provider(saved_settings, wanted)
+                if provider is None:
+                    print(f"no such provider: {wanted} — /provider lists them")
+                else:
+                    saved_settings = webstore.set_active_provider(
+                        state_dir, provider["id"])
+                    webstore.apply_saved_settings(state_dir)
+                    print(f"provider switched to {provider['name']} "
+                          f"({llm.MODEL} via {llm.BASE_URL}, saved)")
             continue
         if text == "/sessions":
             for sess in webstore.load_sessions(state_dir, os.getcwd()):
