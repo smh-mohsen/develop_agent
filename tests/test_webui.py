@@ -1283,6 +1283,17 @@ def test_web_ui_layout_sidebars_and_boot_regression():
     assert html.index("</main>") < html.index('id="filesSidebar"')
     assert "فایل‌های تغییرکرده" in html
     assert "نقطه‌های بازگشت" not in html
+    assert "نقطه بازگشت" not in html and "نقطهٔ بازگشت" not in html
+    assert "نقطه بازگشت" not in js and "نقطه‌های بازگشت" not in js
+    # Rollback uses a designed in-app modal, not browser confirm().
+    assert 'id="rollbackDialog"' in html
+    assert 'id="confirmRollbackBtn"' in html
+    assert "بازگردانی این نوبت؟" in html
+    assert "rollbackCheckpoint" in js and "confirmRollback" in js
+    # Full user message expandable + per-entry changes viewer.
+    assert "نمایش کامل پیام" in js and "مشاهده تغییرات" in js
+    assert 'id="changesDialog"' in html
+    assert "/api/checkpoints/changes" in js
     assert 'id="checkpointList"' in html
     # Both sidebars collapse/expand with persisted state.
     assert 'id="toggleRightSidebarBtn"' in html

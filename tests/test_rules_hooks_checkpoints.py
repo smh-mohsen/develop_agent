@@ -619,3 +619,39 @@ def test_cli_repl_checkpoints_and_rollback_commands(
     assert "checkpoint" in out
     assert "restored: a.txt" in out
     assert target.read_text(encoding="utf-8") == "before\n"
+
+
+def test_checkpoint_changes_diff_and_full_label(tmp_path, monkeypatch):
+    long_label = "پیام کاربر " * 40
+    with _running_server(tmp_path, monkeypatch) as (server, session):
+        target = tmp_path / "a.txt"
+        target.write_text("before\nkeep\n", encoding="utf-8")
+        store = CheckpointStore(session.state_dir, str(tmp_path),
+                                session.active_chat_id)
+        manager = CheckpointManager(store, label=long_label)
+        manager.snapshot_before(str(target))
+        manager.snapshot_before(str(tmp_path / "made.txt"))
+        target.write_text("after\nkeep\n", encoding="utf-8")
+        (tmp_path / "made.txt").write_text("new\n", encoding="utf-8")
+
+        status, data = _request(server, "GET", "/api/checkpoints")
+        assert status == 200
+        # Full user message is kept, not truncated to a short label.
+        assert data["checkpoints"][0]["label"] == long_label.strip()
+        checkpoint_id = data["checkpoints"][0]["id"]
+
+        status, data = _request(
+            server, "GET", f"/api/checkpoints/changes?id={checkpoint_id}")
+        assert status == 200
+        changes = data["changes"]
+        assert changes["label"] == long_label.strip()
+        by_path = {f["path"]: f for f in changes["files"]}
+        assert by_path["a.txt"]["status"] == "modified"
+        assert "-before" in by_path["a.txt"]["diff"]
+        assert "+after" in by_path["a.txt"]["diff"]
+        assert by_path["made.txt"]["status"] == "created"
+        assert "+new" in by_path["made.txt"]["diff"]
+
+        status, _ = _request(server, "GET",
+                             "/api/checkpoints/changes?id=missing")
+        assert status == 404

@@ -102,6 +102,16 @@
     saveProviderBtn: $("saveProviderBtn"),
     checkpointList: $("checkpointList"),
     refreshCheckpointsBtn: $("refreshCheckpointsBtn"),
+    rollbackDialog: $("rollbackDialog"),
+    rollbackLabel: $("rollbackLabel"),
+    rollbackFiles: $("rollbackFiles"),
+    closeRollbackBtn: $("closeRollbackBtn"),
+    cancelRollbackBtn: $("cancelRollbackBtn"),
+    confirmRollbackBtn: $("confirmRollbackBtn"),
+    changesDialog: $("changesDialog"),
+    changesLabel: $("changesLabel"),
+    changesList: $("changesList"),
+    closeChangesBtn: $("closeChangesBtn"),
 
     ruleList: $("ruleList"),
     addRuleBtn: $("addRuleBtn"),
@@ -1224,7 +1234,20 @@
       rollbackBtn.addEventListener("click", () => rollbackCheckpoint(cp));
       head.appendChild(rollbackBtn);
       item.appendChild(head);
-      if (cp.label) item.appendChild(div("checkpoint-label", cp.label));
+      if (cp.label) {
+        const label = div("checkpoint-label", cp.label);
+        item.appendChild(label);
+        if (cp.label.length > 60) {
+          label.classList.add("is-clamped");
+          const toggle = el("button", "checkpoint-toggle-btn", "نمایش کامل پیام");
+          toggle.type = "button";
+          toggle.addEventListener("click", () => {
+            const clamped = label.classList.toggle("is-clamped");
+            toggle.textContent = clamped ? "نمایش کامل پیام" : "بستن پیام";
+          });
+          item.appendChild(toggle);
+        }
+      }
       item.appendChild(div("checkpoint-meta",
         `${when} · ${faNum(cp.file_count || 0)} فایل`));
       if (files) {
@@ -1232,6 +1255,10 @@
         fileLine.dir = "ltr";
         item.appendChild(fileLine);
       }
+      const changesBtn = el("button", "checkpoint-toggle-btn", "مشاهده تغییرات");
+      changesBtn.type = "button";
+      changesBtn.addEventListener("click", () => showCheckpointChanges(cp));
+      item.appendChild(changesBtn);
       els.checkpointList.appendChild(item);
     });
   }
@@ -1253,15 +1280,38 @@
     }
   }
 
-  async function rollbackCheckpoint(cp) {
+  let pendingRollback = null;
+
+  function openDialog(dialog) {
+    if (dialog && typeof dialog.showModal === "function" && !dialog.open) {
+      dialog.showModal();
+    }
+  }
+
+  function closeDialog(dialog) {
+    if (dialog && dialog.open) dialog.close();
+  }
+
+  function rollbackCheckpoint(cp) {
     if (state.busy || state.checkpointBusy) return;
-    const files = (cp.files || []).map((f) => f.path).join("\n");
-    const ok = window.confirm(
-      `فایل‌ها به حالت پیش از نوبت ${cp.id} برگردند؟\n` +
-      "فایل‌های تغییرکرده به محتوای آن لحظه برمی‌گردند و فایل‌های ساخته‌شده در آن نوبت حذف می‌شوند. " +
-      "تغییرات شل برنمی‌گردند." +
-      (files ? `\n\n${files}` : ""));
-    if (!ok) return;
+    pendingRollback = cp;
+    els.rollbackLabel.textContent = cp.label || "";
+    els.rollbackLabel.hidden = !cp.label;
+    els.rollbackFiles.textContent = "";
+    (cp.files || []).forEach((f) => {
+      const li = el("li", "", f.path +
+        (f.skipped ? " (رد شد)" : f.existed ? "" : " (ساخته‌شده در این نوبت، حذف می‌شود)"));
+      li.dir = "ltr";
+      els.rollbackFiles.appendChild(li);
+    });
+    openDialog(els.rollbackDialog);
+  }
+
+  async function confirmRollback() {
+    const cp = pendingRollback;
+    pendingRollback = null;
+    closeDialog(els.rollbackDialog);
+    if (!cp || state.busy || state.checkpointBusy) return;
     state.checkpointBusy = true;
     renderCheckpoints();
     try {
@@ -1284,6 +1334,71 @@
     } finally {
       state.checkpointBusy = false;
       renderCheckpoints();
+    }
+  }
+
+  const CHANGE_STATUS = {
+    created: "ساخته‌شده در این نوبت",
+    modified: "تغییرکرده",
+    unchanged: "بدون تغییر نسبت به پیش از نوبت",
+    deleted_now: "اکنون روی دیسک نیست",
+    skipped: "رد شد",
+  };
+
+  async function showCheckpointChanges(cp) {
+    els.changesLabel.textContent = cp.label || "";
+    els.changesLabel.hidden = !cp.label;
+    els.changesList.textContent = "در حال خواندن تغییرات…";
+    openDialog(els.changesDialog);
+    try {
+      const res = await fetch(
+        `/api/checkpoints/changes?id=${encodeURIComponent(cp.id)}`,
+        { headers: { Accept: "application/json" } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "خواندن تغییرات ناموفق بود.");
+      const changes = data.changes || {};
+      if (changes.label) {
+        els.changesLabel.textContent = changes.label;
+        els.changesLabel.hidden = false;
+      }
+      els.changesList.textContent = "";
+      (changes.files || []).forEach((f) => {
+        const block = div("change-file");
+        const head = div("change-file-head");
+        const name = span("change-file-path", f.path);
+        name.dir = "ltr";
+        head.appendChild(name);
+        head.appendChild(span("change-file-status",
+          CHANGE_STATUS[f.status] || f.status || ""));
+        block.appendChild(head);
+        if (f.skipped) {
+          block.appendChild(div("change-file-note", f.skipped));
+        } else if (f.binary) {
+          block.appendChild(div("change-file-note",
+            "فایل باینری است؛ پیش‌نمایش متنی ندارد و بازگردانی بایت‌به‌بایت انجام می‌شود."));
+        } else if (f.diff) {
+          const pre = el("pre", "change-diff");
+          pre.dir = "ltr";
+          f.diff.split("\n").forEach((line) => {
+            const row = div("diff-line" +
+              (line.startsWith("+") && !line.startsWith("+++") ? " diff-add"
+                : line.startsWith("-") && !line.startsWith("---") ? " diff-del"
+                : line.startsWith("@@") ? " diff-hunk" : ""), line || " ");
+            pre.appendChild(row);
+          });
+          block.appendChild(pre);
+          if (f.diff_truncated) {
+            block.appendChild(div("change-file-note",
+              "پیش‌نمایش بریده شد؛ فایل بزرگ است."));
+          }
+        }
+        els.changesList.appendChild(block);
+      });
+      if (!(changes.files || []).length) {
+        els.changesList.textContent = "فایلی در این نوبت ثبت نشده است.";
+      }
+    } catch (err) {
+      els.changesList.textContent = err.message || "خواندن تغییرات ناموفق بود.";
     }
   }
 
@@ -2773,6 +2888,10 @@
       btn.addEventListener("click", saveProjectSettings);
     });
     if (els.refreshCheckpointsBtn) els.refreshCheckpointsBtn.addEventListener("click", () => refreshCheckpoints(true));
+    if (els.confirmRollbackBtn) els.confirmRollbackBtn.addEventListener("click", confirmRollback);
+    if (els.cancelRollbackBtn) els.cancelRollbackBtn.addEventListener("click", () => { pendingRollback = null; closeDialog(els.rollbackDialog); });
+    if (els.closeRollbackBtn) els.closeRollbackBtn.addEventListener("click", () => { pendingRollback = null; closeDialog(els.rollbackDialog); });
+    if (els.closeChangesBtn) els.closeChangesBtn.addEventListener("click", () => closeDialog(els.changesDialog));
     if (els.providerClearKey) {
       els.providerClearKey.addEventListener("change", () => {
         if (els.providerClearKey.checked && els.providerApiKey) els.providerApiKey.value = "";
